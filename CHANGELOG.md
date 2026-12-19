@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.0.6
+
+* Dependencies:
+    * `Kotlin`: `2.4.21` -> `2.5.0`
+    * `Kotlin Serialization`: `1.11.0` -> `1.13.0`
+    * `Dokka`: `2.2.0` -> `2.3.0`
+    * `MicroUtils`: `0.32.0` -> `0.33.2`
+    * `KSLog`: `2.1.0` -> `3.0.0`
+    * `Android Gradle Plugin`: `9.1.1` -> `9.4.1`
+    * `Gradle`: `9.5.0` -> `9.7.0`
+* Add the `repo.kotlin.link` and JetBrains Compose development Maven repositories
+
 ## 0.0.5
 
 * Add `AccessChecker` with RWM, callback and rights-only checks and logical composition

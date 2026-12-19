@@ -40,6 +40,12 @@ allprojects {
         mavenLocal()
         mavenCentral()
         google()
+        maven {
+            url = uri("https://repo.kotlin.link")
+        }
+        maven {
+            url = uri("https://packages.jetbrains.team/maven/p/cmp/dev")
+        }
 //        maven { url "https://nexus.inmo.dev/repository/maven-releases/" }
     }
 
