@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.0.6
+
 ## 0.0.5
 
 * Add `AccessChecker` with RWM, callback and rights-only checks and logical composition
