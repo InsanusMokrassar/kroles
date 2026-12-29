@@ -8,7 +8,7 @@ dokka = "2.3.0"
 
 nmcp = "1.6.2"
 
-microutils = "0.33.2"
+microutils = "0.34.0"
 kslog = "3.0.0"
 
 dexcount = "4.0.0"
