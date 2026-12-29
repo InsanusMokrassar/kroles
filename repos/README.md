@@ -6,7 +6,7 @@ See the [project overview](../README.md), [role types and rights checks](../role
 
 ## Installation
 
-Add the dependency to a JVM/Android project or to `commonMain.dependencies` in a Kotlin Multiplatform project:
+Add the dependency to a JVM/Android project or to the `commonMain` dependencies in a Kotlin Multiplatform project.
 
 ```kotlin
 repositories {
@@ -14,11 +14,11 @@ repositories {
 }
 
 dependencies {
-    implementation("dev.inmo:kroles.repos:0.0.4")
+    implementation("dev.inmo:kroles.repos:0.0.7")
 }
 ```
 
-`0.0.4` is the version configured in this repository. The module targets JVM (Java 17), JavaScript IR (browser and Node.js), and Android (minimum SDK 21). It exposes `kroles.roles`, MicroUtils repository/cache APIs, and KSLog as API dependencies.
+The module targets JVM (Java 17), JavaScript IR (browser and Node.js), and Android (minimum SDK 21). It exposes `kroles.roles`, MicroUtils repository/cache APIs, and KSLog as API dependencies.
 
 ## Subjects and directed grants
 
@@ -44,18 +44,27 @@ suspend fun roleHierarchyExample() {
     val editor = BaseRole("editor")
     val reader = BaseRole("reader")
 
-    check(repo.includeDirect(BaseRoleSubject(editor), reader))
-    check(repo.includeDirect(alice, editor))
+    repo.includeDirect(
+        subject = BaseRoleSubject(editor),
+        role = reader,
+    )
+    repo.includeDirect(
+        subject = alice,
+        role = editor,
+    )
 
     check(repo.getDirectRoles(alice) == listOf(editor))
     check(repo.getAllRoles(alice).toSet() == setOf(editor, reader))
 
-    repo.excludeDirect(alice, editor)
+    repo.excludeDirect(
+        subject = alice,
+        role = editor,
+    )
     check(repo.getAllRoles(alice).isEmpty())
 }
 ```
 
-The class named `InMemoryRolesRepo` is currently an empty placeholder; use `KeyValueRolesRepo()` for an in-memory implementation.
+Use `KeyValueRolesRepo()` for in-memory storage. `InMemoryRolesRepo` is an empty placeholder.
 
 ## Reading and changing grants
 
@@ -67,7 +76,7 @@ Use `ReadRolesRepo` for consumers that only query grants, `WriteRolesRepo` for m
 | `getDirectSubjects(role)` | Subjects directly granted that role, including role subjects. |
 | `getAll()` | A map of subjects to their directly granted roles. |
 | `getAllRoles(subject)` | Distinct direct and inherited roles. |
-| `getAllSubjectsByPagination(BaseRoleSubject(role))` | Subjects reached by following grants backwards from a role, including intermediate role subjects. Despite the name, this overload returns a set, not a page. |
+| `getAllSubjectsByPagination(BaseRoleSubject(role))` | A set of direct and indirect holders, including intermediate role subjects. |
 | `getDirects(role)` | An extension returning only the concrete identifiers reached by that reverse traversal. |
 | `getAllRolesByPagination(pagination, reversed)` / `getAllRoles()` | A page of known roles / all such pages combined. |
 | `getAllSubjectsByPagination(pagination, reversed)` | A page of known subjects. |
@@ -78,7 +87,9 @@ Pagination uses MicroUtils `Pagination` and `PaginationResult`. Import extension
 
 `includeDirect` and `excludeDirect` grant and revoke edges; `createRole` and `removeRole` manage registered roles. `WriteRolesRepo` exposes `roleIncluded` and `roleExcluded` flows carrying `(subject, role)` pairs, and `roleCreated` and `roleRemoved` flows carrying roles.
 
-The list overloads of `includeDirect` and `excludeDirect` attempt every item and return `true` only if every call returns `true`. The default `modifyDirect(subject, toExclude, toInclude)` excludes first and skips inclusion if exclusion returns `false`; it is not a transaction. For the key-value adapter, duplicate inclusion returns `false`, while exclusion reports success when the storage call completes, even if no grant existed. Storage failures in these write operations are logged and reported as `false`.
+The default list overloads of `includeDirect` and `excludeDirect` attempt every item even after a `false` result. They return `true` only if all calls succeed, including when the list is empty. The default `modifyDirect(subject, toExclude, toInclude)` excludes first and skips inclusion if exclusion returns `false`. Earlier changes are retained on partial failure.
+
+For the key-value adapter, duplicate inclusion returns `false`. Exclusion returns `true` and emits `roleExcluded` when the storage call completes, even if no grant existed. The adapter logs storage failures and returns `false`. Exceptions from the policy check on a direct grant or revocation can propagate to the caller.
 
 ## MicroUtils storage adapters
 
@@ -92,7 +103,7 @@ Grant storage is a **key-values** repository: each `BaseRoleSubject` maps to mul
 
 These adapters keep storage selection outside the role model. Persistent backends and their dependencies must be supplied by the application.
 
-Role registration has observable storage details: `createRole(role)` grants `BaseRole.EMPTY` to `BaseRoleSubject(role)`. That empty marker can appear in direct and inherited query results. Registration is optional for assigning a role. The key-value adapter's global role listing enumerates role subjects stored as keys; a role used only as a grant value is not necessarily listed. The cache instead enumerates role nodes in the full graph, including roles appearing only as values.
+Role registration is optional. `createRole(role)` grants `BaseRole.EMPTY` to `BaseRoleSubject(role)` using the normal inclusion policy. Success emits `roleIncluded` for the marker and then `roleCreated` for the role. The marker can appear in direct and inherited query results. The key-value adapter lists roles stored as subject keys in `getAllRoles()`. The cache lists all role nodes in the graph, including roles appearing only as values.
 
 `removeRole` clears the role's own grants and removes grants of that role to other subjects. In the key-value implementation it bypasses subject protection and emits `roleRemoved`, without individual `roleExcluded` events. Direct changes to the underlying MicroUtils store also do not emit the role adapter's events.
 
@@ -145,18 +156,26 @@ suspend fun createInitializedCache(
     scope: CoroutineScope,
     locker: SmartRWLocker
 ): CacheRolesRepo {
-    val cache = CacheRolesRepo(original, scope, locker)
+    val cache = CacheRolesRepo(
+        originalRepo = original,
+        scope = scope,
+        locker = locker,
+    )
     cache.invalidate()
     return cache
 }
 ```
 
-Initialization and event subscriptions run in the supplied scope. Keep it active for the cache's lifetime and await `invalidate()` before relying on initial reads. Successful writes through the cache request a refresh before returning; changes observed through the original repository's flows are refreshed asynchronously. Call `invalidate()` after changes that bypass those flows. The optional `onIdentifierRemovedFlow` removes the emitted identifier's direct grants through the repository.
+Initialization and event subscriptions run in the supplied scope. Keep it active for the cache's lifetime and await `invalidate()` before relying on initial reads. Writes through the cache that return `true` wait for a refresh. A partial batch returning `false` offers no such guarantee. The cache refreshes asynchronously on events from the original repository and forwards them after refresh. Call `invalidate()` after changes that bypass those flows. The optional `onIdentifierRemovedFlow` requests revocation of the emitted identifier's direct grants through the repository.
 
 Keep the cached hierarchy acyclic: `GraphNode.allChildren` and `allParents`, used during refresh, recursively traverse without cycle detection. Refresh failures are logged and retried; callers waiting for a successful refresh can remain suspended. Another implementation difference is that `getAllSubjectsByPagination(directSubject)` returns an empty set in the cache, while the default interface traversal returns the direct subject itself.
 
 ## Resource rights helpers
 
-Extensions in `dev.inmo.kroles.repos` apply the [RWM role model](../roles/README.md) to a subject's effective roles: `isIdentifierAllowed`, `isAccessAllowed`, `getAllowedIdentifiers`, and `includesBaseRole`. `getAllowedIdentifiers` returns `null` for unrestricted access under a prefix. Read the role module's caveats before choosing rights constructors and checks.
+The `ReadRolesRepo` extensions in `dev.inmo.kroles.repos` apply the [list checks](../roles/README.md#checking-permissions) to `getAllRoles(subject)`, including inherited roles. An `AccessChecker` can match a plain role or combine several checks on a single role. See the [project example](../README.md#assign-roles-and-check-access).
 
-The `RolesRepo` mutation extensions accepting `RWMRole` modify the rights of existing direct roles with matching prefixes and identifiers. They do not create a new resource-role entry for an unseen prefix/identifier. To assign an initial RWM role, pass its `.role` (`BaseRole`) to the ordinary `includeDirect` operation.
+- Use `isIdentifierAllowed` with a `RightsChecker` such as `RightsChecker { it.w }` to require write access for an exact identifier. The string and Boolean overloads [compare flags in the opposite direction](../roles/README.md#comparing-rights).
+- `getAllowedIdentifiers` returns `null` if a qualifying role has no identifier, an empty list for no matches, or the matching identifiers. An unscoped grant does not satisfy an exact identifier check.
+- `includesBaseRole` interprets parseable RWM roles as permission checks. For literal membership, use `role in repo.getAllRoles(subject)`.
+
+The argument type matters when changing grants. Use `includeDirect(subject, permission.role)` to grant a new `BaseRole`. The `RolesRepo` extensions taking `RWMRole` adjust only **existing direct grants** with the same prefix and identifier. A successful call can leave the grants unchanged if none match. Removing the last flag can leave a role with empty rights. To revoke the entire grant, pass its exact `BaseRole` to `excludeDirect`.

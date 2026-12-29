@@ -10,9 +10,11 @@ import io.ktor.server.application.*
 import io.ktor.server.response.*
 
 /**
- * Checks [subject]'s effective roles with [accessChecker], responding with [statusCode] when none passes.
+ * Tests [accessChecker] against the direct and inherited roles of [subject]. Resolve [subject]
+ * from the authenticated caller before invoking this helper.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` without sending a response if any one role passes. Otherwise sends [statusCode]
+ * (default `204 No Content`) and returns `false`. Exit the route handler on `false`.
  */
 suspend fun ApplicationCall.isAccessAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -30,10 +32,10 @@ suspend fun ApplicationCall.isAccessAllowedOrStatus(
 }
 
 /**
- * Checks whether [subject] is allowed on [identifier] under [prefix] according to [accessChecker],
- * and responds with [statusCode] when it is not.
+ * Tests [accessChecker] on the rights of [subject]'s effective roles with the exact [prefix] and
+ * [identifier]. Unscoped roles are skipped. Pass the rights predicate as a trailing lambda.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` on success, or `false` after sending [statusCode].
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -52,7 +54,7 @@ suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
 /**
  * Overload of [isIdentifierAllowedOrStatus] taking the [rightsChecker] before the [statusCode].
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` on success, or `false` after sending [statusCode].
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -71,10 +73,10 @@ suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
 )
 
 /**
- * Overload of [isIdentifierAllowedOrStatus] that builds the rights check from a [requiredRights]
- * string.
+ * Accepts an effective role matching [prefix] and [identifier] when its flags are a subset of
+ * [requiredRights]. For example, `"rw"` accepts a read-only role. See [RightsChecker.Default].
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` on success, or `false` after sending [statusCode].
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -96,7 +98,7 @@ suspend fun ApplicationCall.isIdentifierAllowedOrStatus(
  * Convenience form of [isIdentifierAllowedOrStatus] that responds with `NoContent` when [subject] is
  * not allowed on [identifier] under [prefix] for the given [rightsChecker].
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `NoContent`).
+ * @return `true` on success, or `false` after sending `204 No Content`.
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
     repo: ReadRolesRepo,
@@ -113,10 +115,10 @@ suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
 )
 
 /**
- * Overload of [isIdentifierAllowedOrNoContent] that builds the rights check from a [requiredRights]
- * string and responds with `NoContent` when access is denied.
+ * Matches [prefix] and [identifier] exactly and accepts roles whose flags are a subset of
+ * [requiredRights]. Responds with `NoContent` when access is denied.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `NoContent`).
+ * @return `true` on success, or `false` after sending `204 No Content`.
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
     repo: ReadRolesRepo,
@@ -133,10 +135,10 @@ suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
 )
 
 /**
- * Overload of [isIdentifierAllowedOrNoContent] that assembles the rights check from the individual
- * [read], [manage] and [write] flags and responds with `NoContent` when access is denied.
+ * Matches [prefix] and [identifier] exactly and allows only flags enabled by [read], [manage]
+ * and [write]. Use a [RightsChecker] predicate to require particular flags.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `NoContent`).
+ * @return `true` on success, or `false` after sending `204 No Content`.
  */
 suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
     repo: ReadRolesRepo,
@@ -160,10 +162,10 @@ suspend fun ApplicationCall.isIdentifierAllowedOrNoContent(
 
 
 /**
- * Checks whether [subject] has access under [prefix] according to [rightsChecker], and responds with
- * [statusCode] when it does not.
+ * Tests [rightsChecker] on each effective role of [subject] matching [prefix] until one passes.
+ * A scoped grant can pass. Use [isIdentifierAllowedOrStatus] for a specific resource.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` on success, or `false` after sending [statusCode].
  */
 suspend fun ApplicationCall.isAccessAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -179,10 +181,11 @@ suspend fun ApplicationCall.isAccessAllowedOrStatus(
 )
 
 /**
- * Overload of [isAccessAllowedOrStatus] that builds the rights check from a [requiredRights] string
- * and defaults to responding with `MethodNotAllowed` when access is denied.
+ * Accepts any role under [prefix] whose flags are a subset of [requiredRights].
+ * Defaults to `405 Method Not Allowed` on denial. To require a flag even on roles with
+ * additional flags, pass a predicate such as `RightsChecker { it.r }`.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with [statusCode]).
+ * @return `true` on success, or `false` after sending [statusCode].
  */
 suspend fun ApplicationCall.isAccessAllowedOrStatus(
     repo: ReadRolesRepo,
@@ -202,7 +205,7 @@ suspend fun ApplicationCall.isAccessAllowedOrStatus(
  * Convenience form of [isAccessAllowedOrStatus] that responds with `MethodNotAllowed` when [subject]
  * has no access under [prefix] for the given [rightsChecker].
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `MethodNotAllowed`).
+ * @return `true` on success, or `false` after sending `405 Method Not Allowed`.
  */
 suspend fun ApplicationCall.isAccessAllowedOrRespondNotAllowed(
     repo: ReadRolesRepo,
@@ -218,10 +221,10 @@ suspend fun ApplicationCall.isAccessAllowedOrRespondNotAllowed(
 )
 
 /**
- * Overload of [isAccessAllowedOrRespondNotAllowed] that builds the rights check from a
- * [requiredRights] string and responds with `MethodNotAllowed` when access is denied.
+ * Accepts any role under [prefix] whose flags are a subset of [requiredRights].
+ * Responds with `MethodNotAllowed` when access is denied.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `MethodNotAllowed`).
+ * @return `true` on success, or `false` after sending `405 Method Not Allowed`.
  */
 suspend fun ApplicationCall.isAccessAllowedOrRespondNotAllowed(
     repo: ReadRolesRepo,
@@ -236,11 +239,11 @@ suspend fun ApplicationCall.isAccessAllowedOrRespondNotAllowed(
 )
 
 /**
- * Overload of [isAccessAllowedOrRespondNotAllowed] that assembles the rights check from the
- * individual [read], [manage] and [write] flags and responds with `MethodNotAllowed` when access is
- * denied.
+ * Checks roles under [prefix] using [RightsChecker.Default] and responds with `MethodNotAllowed`
+ * on denial. This overload currently passes [write] as the manage flag and [manage] as the
+ * write flag. Use an explicit [RightsChecker] such as `RightsChecker { it.w }` to require write access.
  *
- * @return `true` when access is allowed; otherwise `false` (after responding with `MethodNotAllowed`).
+ * @return `true` on success, or `false` after sending `405 Method Not Allowed`.
  */
 suspend fun ApplicationCall.isAccessAllowedOrRespondNotAllowed(
     repo: ReadRolesRepo,

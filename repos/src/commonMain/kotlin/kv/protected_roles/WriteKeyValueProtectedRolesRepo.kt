@@ -9,8 +9,8 @@ import dev.inmo.micro_utils.repos.unset
 /**
  * Mutating [WriteProtectedRolesRepo] implementation backed by a key-value store.
  *
- * Marks subjects as protected by storing an inclusion flag against them, and removes protection by
- * unsetting that flag.
+ * Stores the inclusion flag used by [ReadKeyValueProtectedRolesRepo]. That reader permits
+ * revocation whenever the subject has an entry, regardless of the flag.
  *
  * @param protectedKeyValueRepo Underlying store mapping each protected subject to its inclusion flag.
  */
@@ -18,7 +18,7 @@ class WriteKeyValueProtectedRolesRepo(
     private val protectedKeyValueRepo: WriteKeyValueRepo<BaseRoleSubject, Boolean>
 ) : WriteProtectedRolesRepo {
     /**
-     * Marks [subject] as protected, storing whether inclusion of new roles stays permitted.
+     * Creates or replaces the entry for [subject], enabling revocations with the matching reader.
      *
      * @param allowInclude Whether the subject may still have roles included while protected.
      */
@@ -27,7 +27,7 @@ class WriteKeyValueProtectedRolesRepo(
     }
 
     /**
-     * Removes any protection previously set for [subject].
+     * Deletes [subject]'s entry. [ReadKeyValueProtectedRolesRepo] then denies both operations.
      */
     override suspend fun unprotect(subject: BaseRoleSubject) {
         protectedKeyValueRepo.unset(subject)

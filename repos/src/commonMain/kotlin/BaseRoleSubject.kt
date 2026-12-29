@@ -14,16 +14,17 @@ import kotlin.jvm.JvmInline
 typealias BaseRolSubjectDirectIdentifier = String
 
 /**
- * Anything that can be granted roles.
+ * Recipient of a direct grant. A [Direct] subject and an [OtherRole] subject with the same
+ * [rawValue] are distinct keys.
  *
- * A subject is either a [Direct] raw identifier (such as a user id) or an [OtherRole] wrapping a
- * [BaseRole]. The latter allows roles to be subjects themselves, which is what enables role
- * hierarchies/inheritance.
+ * Granting a role to an [OtherRole] lets every holder of the subject role inherit the grant.
+ * For example, granting `reader` to `editor` gives every editor the reader role.
  */
 @Serializable
 sealed interface BaseRoleSubject {
     /**
-     * String form of this subject: the raw identifier for [Direct] and the plain role value for [OtherRole].
+     * The raw identifier for [Direct] or the plain role value for [OtherRole]. Keep the subject
+     * type alongside this value when storing or transporting it.
      */
     val rawValue: String
 
@@ -37,7 +38,7 @@ sealed interface BaseRoleSubject {
          */
         operator fun invoke(role: BaseRole) = OtherRole(role)
         /**
-         * Creates a subject from an [Either]: a left identifier becomes a [Direct], a right role becomes an [OtherRole].
+         * Maps the first variant of [either] to [Direct] and the second to [OtherRole].
          */
         operator fun invoke(either: Either<BaseRolSubjectDirectIdentifier, BaseRole>) = either.mapOnFirst {
             invoke(it)
@@ -47,7 +48,9 @@ sealed interface BaseRoleSubject {
     }
 
     /**
-     * Subject that is itself a [BaseRole], letting one role inherit the roles granted to another.
+     * Role subject serialized under the subtype name `RoleSubject`.
+     *
+     * @property role Role whose holders inherit grants made to this subject.
      */
     @Serializable
     @SerialName("RoleSubject")
@@ -55,7 +58,9 @@ sealed interface BaseRoleSubject {
     value class OtherRole(val role: BaseRole) : BaseRoleSubject { override val rawValue: String get() = role.plain }
 
     /**
-     * Subject represented by a raw identifier such as a user id.
+     * Direct subject serialized under the subtype name `CommonSubject`.
+     *
+     * @property identifier Application-defined identifier, such as a user ID.
      */
     @Serializable
     @SerialName("CommonSubject")

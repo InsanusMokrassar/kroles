@@ -5,14 +5,16 @@ import dev.inmo.kroles.repos.repos.ktor.RolesKtorConstants
 import io.ktor.server.routing.*
 
 /**
- * Registers the full set of roles API routes (both read and write) on this [Route], backed by [repo].
+ * Registers the HTTP queries, mutations and WebSocket event streams of [repo] on this route.
+ * Provide HTTP serialization and a WebSocket converter before registration. The application
+ * is responsible for authenticating and authorizing callers on all these routes.
  *
- * When [rootPath] is non-null the routes are nested under a sub-route with that path; when it is null
- * they are registered directly on the current route.
+ * Use [configureReadRolesRepoRoutes] and [configureWriteRolesRepoRoutes] separately to apply
+ * different route prefixes or permissions.
  *
  * @param repo Repository serving the registered endpoints.
- * @param rootPath Optional path part to nest the routes under; defaults to
- * [RolesKtorConstants.DefaultRolesRootPathPart], or `null` to register on the current route.
+ * @param rootPath Route prefix, defaulting to [RolesKtorConstants.DefaultRolesRootPathPart].
+ * Pass `null` to register directly on the current route.
  */
 fun Route.configureRolesRepoRoutes(
     repo: RolesRepo,

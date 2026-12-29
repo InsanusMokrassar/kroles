@@ -4,7 +4,12 @@ import kotlinx.serialization.Serializable
 import kotlin.jvm.JvmInline
 
 /**
- * Functional abstraction that decides whether a given access-rights value satisfies some requirement.
+ * Suspending predicate over the rights of one RWM role. For example, `RightsChecker { it.w }`
+ * requires write access and accepts additional flags.
+ *
+ * [AccessChecker.RWMRightsOnly] and the permission checks [isAccessAllowed] and [isIdentifierAllowed]
+ * pass [RWMRole.AccessRights]. [getAllowedIdentifiers] passes the raw rights string. If you override
+ * both forms of [invoke], keep their results consistent for the same rights.
  */
 fun interface RightsChecker {
     /**
@@ -17,7 +22,7 @@ fun interface RightsChecker {
     suspend operator fun invoke(rights: String): Boolean = invoke(RWMRole.AccessRights(rights))
 
     /**
-     * Combines two checkers with a logical OR: the result passes when either checker passes.
+     * Tests [other] on the same rights only if this checker fails.
      */
     operator fun plus(other: RightsChecker): RightsChecker {
         val first = this
@@ -25,7 +30,7 @@ fun interface RightsChecker {
     }
 
     /**
-     * Combines two checkers with a logical AND: the result passes only when both checkers pass.
+     * Requires both checks to pass on the same rights. Skips [other] if this checker fails.
      */
     operator fun times(other: RightsChecker): RightsChecker {
         val first = this
@@ -33,7 +38,7 @@ fun interface RightsChecker {
     }
 
     /**
-     * Negates this checker: the result passes when this checker does not.
+     * Accepts the rights rejected by this checker.
      */
     operator fun not(): RightsChecker {
         val first = this
@@ -41,9 +46,10 @@ fun interface RightsChecker {
     }
 
     /**
-     * Default checker that passes when the requested rights are contained in the granted [rights].
-     * Compares only the read/write/manage flags: character order, repetitions and unrecognized characters
-     * do not affect the result. For example, `rw`, `wr`, `rrw` and `wrx` represent the same access rights.
+     * Default checker that passes when the requested rights are contained in the granted `rights`.
+     * For example, `RightsChecker("rw")("r")` is true and `RightsChecker("r")("rw")` is false.
+     * Character order, repetitions and unrecognized characters do not affect the result.
+     * A request with no recognized flags always passes.
      *
      * @property rights The granted access rights against which incoming requests are checked.
      */

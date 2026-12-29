@@ -6,10 +6,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 
 /**
- * Constants shared between the Ktor client and server implementations of the roles HTTP API.
+ * Relative paths, query parameter names and serializable request bodies for the roles API.
  *
- * Holds the URL path parts and query-parameter names used to build and route requests, as well as
- * the small serializable wrapper DTOs used as request/response bodies for write operations.
+ * Direct grant changes use the wrappers below. Role creation and removal take a [BaseRole]
+ * as the body. All write endpoints return the repository's Boolean result. Client and server
+ * must agree on how [BaseRoleSubject] variants are encoded for HTTP and WebSockets.
  */
 object RolesKtorConstants {
     /**
@@ -19,8 +20,10 @@ object RolesKtorConstants {
     val RoleSubjectsSerializer = ListSerializer(BaseRoleSubject.serializer())
 
     /**
-     * Request body pairing a single [subject] with a single [role]. Used by include/exclude-direct
-     * endpoints operating on one role at a time.
+     * Body for [IncludeDirectPathPart] and [ExcludeDirectPathPart].
+     *
+     * @property subject Direct identifier or role receiving the change.
+     * @property role Exact role to grant or revoke.
      */
     @Serializable
     data class IncludeExcludeWrapper(
@@ -29,8 +32,10 @@ object RolesKtorConstants {
     )
 
     /**
-     * Request body pairing a single [subject] with a list of [roles]. Used by include/exclude-direct
-     * endpoints operating on several roles at once.
+     * Body for [IncludeDirectsPathPart] and [ExcludeDirectsPathPart].
+     *
+     * @property subject Direct identifier or role receiving the changes.
+     * @property roles Direct grants to add or revoke in one request.
      */
     @Serializable
     data class IncludesExcludesWrapper(
@@ -39,8 +44,12 @@ object RolesKtorConstants {
     )
 
     /**
-     * Request body for a combined modify-direct operation on a [subject]: the roles [toExclude] are
-     * removed and the roles [toInclude] are added in a single call.
+     * Body for [ModifyDirectPathPart]. The default repository implementation processes exclusions
+     * first and skips inclusions if exclusion fails. A single request does not guarantee atomicity.
+     *
+     * @property subject Direct identifier or role receiving the changes.
+     * @property toExclude Direct grants to revoke.
+     * @property toInclude Direct grants to add.
      */
     @Serializable
     data class ModifyWrapper(
@@ -52,18 +61,18 @@ object RolesKtorConstants {
     /** Default root path part under which the roles API routes are registered. */
     const val DefaultRolesRootPathPart = "roles"
 
-    /** Query-parameter name carrying a role identifier. */
+    /** Carries the full [BaseRole.plain] value. Repeat the parameter for [ContainsAnyPathPart]. */
     const val RoleQueryParameterName = "role"
     /** Query-parameter name carrying a direct subject identifier. */
     const val SubjectIdentifierQueryParameterName = "subject_identifier"
-    /** Query-parameter name carrying a subject expressed as a role. */
+    /** Role subject parameter. The server prefers this over [SubjectIdentifierQueryParameterName]. */
     const val SubjectRoleQueryParameterName = "subject_role"
 
     /** Path part for retrieving the direct subjects of a role. */
     const val GetDirectSubjectsPathPart = "getSubjectsByRole"
     /** Path part for retrieving the direct roles of a subject. */
     const val GetDirectRolesPathPart = "getDirectSubjectRoles"
-    /** Path part for retrieving all subject-to-roles mappings. */
+    /** Path for all direct grants. The server returns a map and the client expects a list of pairs. */
     const val GetAllPathPart = "getAll"
     /** Path part for retrieving all roles of a subject (direct and inherited). */
     const val GetAllRolesPathPart = "getAllRoles"

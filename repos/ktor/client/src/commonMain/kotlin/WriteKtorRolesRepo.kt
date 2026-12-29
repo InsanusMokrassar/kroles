@@ -15,13 +15,16 @@ import kotlinx.coroutines.flow.Flow
 /**
  * [WriteRolesRepo] implementation that performs role mutations against a remote roles server.
  *
- * Mutating methods send POST requests (with a [RolesKtorConstants] wrapper DTO as body) to URLs
- * precomputed from [rootPath], while the change-event flows are backed by standard websocket flows
- * connected to the corresponding flow path parts.
+ * Direct grant changes POST a [RolesKtorConstants] wrapper. Role creation and removal POST
+ * a [BaseRole]. The client returns the server's Boolean result and propagates request failures.
  *
- * @param client Ktor HTTP client used for every request.
- * @param rootPath Root path part the roles API is served under; defaults to
- * [RolesKtorConstants.DefaultRolesRootPathPart].
+ * Each event collector opens a WebSocket and reconnects while active. MicroUtils converts
+ * `http` to `ws` and `https` to `wss`. Events missed during disconnection are not replayed.
+ *
+ * @param client Caller-owned client with a default request content type, HTTP serialization
+ * and a WebSocket content converter compatible with the server.
+ * @param rootPath API base URL without a trailing slash. The default is the relative path `roles`.
+ * @throws IllegalStateException if the WebSockets plugin is missing, even for HTTP-only usage.
  */
 class WriteKtorRolesRepo(
     private val client: HttpClient,

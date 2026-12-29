@@ -12,36 +12,39 @@ All three classes are in **`dev.inmo.kroles.repos.repos.ktor.client`**, includin
 
 ## Installation
 
-Add the library to an existing Kotlin Multiplatform project. This JVM example also declares the dependencies used by the client configuration below:
+Add the client to `commonMain`. The example uses the CIO engine on the JVM and Ktor `3.6.2`, the version resolved through MicroUtils `0.34.0`.
 
 ```kotlin
 repositories {
     mavenCentral()
 }
 
-// Matches Ktor in the MicroUtils 0.32.0 dependency used by this checkout.
-val ktorVersion = "3.6.0"
+val ktorVersion = "3.6.2"
 
 kotlin {
     sourceSets {
-        commonMain.dependencies {
-            implementation("dev.inmo:kroles.repos.ktor.client:0.0.4")
-            implementation("io.ktor:ktor-client-content-negotiation:$ktorVersion")
-            implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
-            implementation("io.ktor:ktor-client-websockets:$ktorVersion")
+        commonMain {
+            dependencies {
+                implementation("dev.inmo:kroles.repos.ktor.client:0.0.7")
+                implementation("io.ktor:ktor-client-content-negotiation:$ktorVersion")
+                implementation("io.ktor:ktor-serialization-kotlinx-json:$ktorVersion")
+                implementation("io.ktor:ktor-client-websockets:$ktorVersion")
+            }
         }
-        jvmMain.dependencies {
-            implementation("io.ktor:ktor-client-cio:$ktorVersion")
+        jvmMain {
+            dependencies {
+                implementation("io.ktor:ktor-client-cio:$ktorVersion")
+            }
         }
     }
 }
 ```
 
-Keep all Ktor dependencies on the same version. For JavaScript or Android, supply an engine for that target; event collection requires an engine with WebSocket support. See the [project README](../../../README.md) for the module overview and build setup.
+Keep all Ktor dependencies on the same version. For JavaScript or Android, supply an engine for that target with WebSocket support for event collection. See the [project README](../../../README.md) for the module overview and build setup.
 
 ## Configure the HTTP client
 
-Configure HTTP content negotiation, a default JSON request content type, and a WebSocket content converter. `WriteKtorRolesRepo` and `KtorRolesRepo` require the `WebSockets` plugin even when you only intend to call mutation methods; `ReadKtorRolesRepo` does not.
+Configure HTTP content negotiation, a default JSON request content type, and a WebSocket content converter. `WriteKtorRolesRepo` and `KtorRolesRepo` check for the `WebSockets` plugin at construction, even if you only call mutation methods. For HTTP queries alone, `ReadKtorRolesRepo` works without the plugin.
 
 ```kotlin
 import io.ktor.client.HttpClient
@@ -74,11 +77,11 @@ fun createRolesHttpClient(): HttpClient = HttpClient(CIO) {
 }
 ```
 
-Use the same JSON configuration on the [server](../server/README.md). `BaseRoleSubject` has serializable value-class variants: array polymorphism preserves whether a string identifies a direct subject or a role subject. For example, `BaseRoleSubject.Direct("alice")` is encoded as `["CommonSubject", "alice"]`. Default JSON does not round-trip these subjects. Structured map keys allow the server's subject-keyed maps to be serialized, but do not resolve the `getAll()` mismatch described below.
+Use the same JSON configuration on the [server](../server/README.md). Array polymorphism preserves the subject type when serializing a `BaseRoleSubject`. For example, a direct subject becomes `["CommonSubject","alice"]`. Structured map keys allow the server's subject-keyed maps to be serialized, but the `getAll()` response still differs from what the client expects.
 
 ## Query and mutate roles
 
-Pass an absolute HTTP base URL containing the server's mounted route, such as `https://example.com/roles`, without a trailing slash. The constructor default is only `"roles"`; it does not identify a remote server. The [protocol module](../README.md) defines the paths appended to this base.
+Pass an absolute HTTP(S) base URL including the mounted route, without a trailing slash. The default `"roles"` supplies only the path. The example connects to the [local server](../server/README.md#start-a-server) and uses its in-memory repository.
 
 ```kotlin
 import dev.inmo.kroles.repos.BaseRoleSubject
@@ -86,26 +89,36 @@ import dev.inmo.kroles.repos.repos.ktor.client.KtorRolesRepo
 import dev.inmo.kroles.roles.BaseRole
 import io.ktor.client.HttpClient
 
-suspend fun grantEditor(client: HttpClient) {
-    val repo = KtorRolesRepo(client, "https://example.com/roles")
+fun rolesRepository(client: HttpClient) = KtorRolesRepo(
+    client = client,
+    rootPath = "http://127.0.0.1:8080/roles",
+)
+
+suspend fun grantEditor(repo: KtorRolesRepo) {
     val alice = BaseRoleSubject.Direct("alice")
     val editor = BaseRole("editor")
     val reader = BaseRole("reader")
 
-    repo.createRole(editor)
-    repo.createRole(reader)
-    repo.includeDirect(BaseRoleSubject.OtherRole(editor), reader)
-    repo.includeDirect(alice, editor)
+    repo.includeDirect(
+        subject = BaseRoleSubject.OtherRole(editor),
+        role = reader,
+    )
+    repo.includeDirect(
+        subject = alice,
+        role = editor,
+    )
 
-    println(repo.getDirectRoles(alice)) // Direct grants.
-    println(repo.getAllRoles(alice))    // Includes inherited roles.
-    println(repo.contains(alice, reader))
+    check(repo.getDirectRoles(alice) == listOf(editor))
+    check(reader in repo.getAllRoles(alice))
 
-    repo.excludeDirect(alice, editor)
+    repo.excludeDirect(
+        subject = alice,
+        role = editor,
+    )
 }
 ```
 
-Every query and mutation is a suspending function. The server's backing repository determines the results; the client forwards mutation `Boolean` values without changing their meaning.
+The example assumes a fresh server. The key-value repository lets you grant roles without calling `createRole` first. Every query and mutation suspends, and the client forwards the server's Boolean mutation results.
 
 The read API also provides `getDirectSubjects`, `containsAny`, `getAllRolesByPagination`, and `getAllSubjectsByPagination`. The pagination methods take a MicroUtils `Pagination` and an optional `reversed` flag. The write API includes single-role and list overloads of `includeDirect` and `excludeDirect`, `modifyDirect(subject, toExclude, toInclude)`, and `removeRole`. See the [repository documentation](../../README.md) for their contracts.
 
@@ -118,30 +131,28 @@ The read API also provides `getDirectSubjects`, `containsAny`, `getAllRolesByPag
 | `roleCreated` | `BaseRole` |
 | `roleRemoved` | `BaseRole` |
 
-The current WebSocket helper preserves the URL scheme. Use a separate `WriteKtorRolesRepo` with a `ws://` or `wss://` root for event collection, and use the HTTP-root repository above for queries and mutations. For an HTTPS API at `https://example.com/roles`, its event root is `wss://example.com/roles`:
+Pass the same repository to `observeGrants` and `grantEditor`. For event streams MicroUtils converts `http://` to `ws://` and `https://` to `wss://`, keeping the host, port and route prefix.
 
 ```kotlin
-import dev.inmo.kroles.repos.repos.ktor.client.WriteKtorRolesRepo
-import io.ktor.client.HttpClient
+import dev.inmo.kroles.repos.WriteRolesRepo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-fun observeGrants(client: HttpClient, scope: CoroutineScope): Job {
-    val events = WriteKtorRolesRepo(client, "wss://example.com/roles")
-    return scope.launch {
-        events.roleIncluded.collect { (subject, role) ->
-            println("${subject.rawValue} received ${role.plain}")
-        }
+fun observeGrants(
+    repo: WriteRolesRepo,
+    scope: CoroutineScope,
+): Job = scope.launch {
+    repo.roleIncluded.collect { (subject, role) ->
+        println("${subject.rawValue} received ${role.plain}")
     }
 }
 ```
 
-Each collection opens a WebSocket and the underlying helper reconnects while collection remains active. These are live events; there is no replay or snapshot synchronization protocol. Cancel and join the observing jobs when they are no longer needed, then call `client.close()` when its owning component shuts down. Installing HTTP JSON support alone does not configure WebSocket serialization.
+Each collector opens its own WebSocket and reconnects while active. Events sent before the connection opens or during a disconnect can be missed. Query the repository for current state. Cancel and join observing jobs before the owner closes the `HttpClient`.
 
 ## Current interoperability limitations
 
-- `getAll()` decodes a list of subject/roles pairs, while the bundled server responds with a map. Avoid this call with the bundled server until the wire formats are aligned; query individual subjects or use subject pagination and `getDirectRoles` instead.
-- `containsAny()` does not encode individual role query values. For role names containing URL-sensitive characters such as `&` or `#`, call `contains(subject, role)` for each candidate and combine the results.
-- An HTTP-root repository cannot collect its event flows with the current helper. Use the separate WebSocket-root instance shown above.
+- `getAll()` decodes a list of subject/roles pairs, while the bundled server responds with a map. Query individual subjects or use subject pagination and `getDirectRoles`. This mismatch also affects `CacheRolesRepo`, which calls `getAll()` during every refresh.
+- `containsAny()` sends role values without individual URL encoding. For names containing `&` or `#`, call `contains(subject, role)` for each candidate and combine the results. Check for an empty list locally because the server requires at least one `role` parameter and otherwise returns HTTP 400.

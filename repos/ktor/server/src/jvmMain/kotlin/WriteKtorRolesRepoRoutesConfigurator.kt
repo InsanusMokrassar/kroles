@@ -10,12 +10,13 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 
 /**
- * Registers the write-side roles API endpoints on this [Route], serving them from [repo].
+ * Registers POST handlers and live WebSocket streams directly on this route. Apply the
+ * application's authorization policy to both mutations and event streams.
  *
- * Sets up websocket handling for the role created/removed/included/excluded change flows, plus POST
- * handlers for including, excluding and modifying a subject's direct roles and for creating and
- * removing roles. Each POST handler receives the corresponding [RolesKtorConstants] wrapper (or a
- * [dev.inmo.kroles.roles.BaseRole]) as body and responds with the repository result.
+ * Grant changes receive the corresponding [RolesKtorConstants] wrapper. Creation and removal
+ * receive a [BaseRole]. Each handler responds with the Boolean result from [repo].
+ * Configure HTTP serialization and install WebSockets with a content converter before calling
+ * this function so the four repository flows can send serialized events.
  *
  * @param repo Write repository the endpoints delegate to.
  */

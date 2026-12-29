@@ -13,12 +13,15 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 
 /**
- * Registers the read-only roles API endpoints on this [Route], serving them from [repo].
+ * Registers HTTP GET handlers directly on this route without adding a prefix or checking the caller.
  *
- * Adds GET handlers for retrieving a role's direct subjects, a subject's direct and all roles, the
- * full subject-to-roles map, paginated roles and subjects, and the contains/containsAny checks. Each
- * handler reads its arguments from query parameters and responds with the repository result, or with
- * an error status when required parameters are missing or invalid.
+ * Subject queries accept `subject_identifier` or `subject_role`, preferring the latter.
+ * Missing required parameters yield HTTP 400. `containsAny` requires at least one `role` value.
+ * Page queries use `ppage`, `psize` and `reversed`. Missing or non-numeric page and size values
+ * use the MicroUtils defaults. Only `true` enables reversed ordering.
+ *
+ * [ReadRolesRepo.getAll] is sent as a map of direct grants. The bundled client expects a list
+ * of pairs, so the two JSON representations can differ.
  *
  * @param repo Read repository the endpoints delegate to.
  */

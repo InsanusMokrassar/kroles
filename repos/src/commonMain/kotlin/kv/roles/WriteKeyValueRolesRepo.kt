@@ -19,13 +19,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 /**
  * Mutating [WriteRolesRepo] implementation backed by a key-value store.
  *
- * Grants and revokes roles by adding/removing values in [keyValuesRepo], honoring the access-rights
- * protection reported by [protectedRolesRepo] and emitting change events through the repo flows. Any
- * failure of the underlying store is caught, logged, and reported as a `false` result rather than
- * propagated.
+ * Checks `protectedRolesRepo` before individual grants and revocations. A denial or a failure
+ * accessing `keyValuesRepo` is logged and reported as `false`. Exceptions from the policy
+ * check in [includeDirect] or [excludeDirect] can propagate. [removeRole] bypasses this policy.
+ * Only operations through this adapter publish its events.
  *
  * @param keyValuesRepo Underlying key-values store mapping each subject to the roles granted to it.
- * @param protectedRolesRepo Source of include/exclude access-rights checks; unprotected by default.
+ * @param protectedRolesRepo Direct grant and revocation policy. The default permits both.
  * @param logger Logger used to report protection denials and store failures.
  */
 class WriteKeyValueRolesRepo(
@@ -37,7 +37,7 @@ class WriteKeyValueRolesRepo(
     /** Emits each (subject, role) pair when a role is successfully granted to a subject. */
     override val roleIncluded: Flow<Pair<BaseRoleSubject, BaseRole>> = _roleIncluded.asSharedFlow()
     private val _roleExcluded = MapsReposDefaultMutableSharedFlow<Pair<BaseRoleSubject, BaseRole>>()
-    /** Emits each (subject, role) pair when a role is successfully revoked from a subject. */
+    /** Emits each successful revocation request, even when the grant was already absent. */
     override val roleExcluded: Flow<Pair<BaseRoleSubject, BaseRole>> = _roleExcluded.asSharedFlow()
     private val _roleCreated = MapsReposDefaultMutableSharedFlow<BaseRole>()
     /** Emits each role when it is successfully created (registered). */
@@ -49,7 +49,7 @@ class WriteKeyValueRolesRepo(
     /**
      * Grants [role] to [subject] directly.
      *
-     * Refuses (and logs) if inclusion is not allowed by [protectedRolesRepo]. Does nothing if the
+     * Refuses (and logs) if inclusion is not allowed by `protectedRolesRepo`. Does nothing if the
      * role is already present. On success emits to [roleIncluded].
      *
      * @return true if the role was newly added, false if it was denied, already present, or the
@@ -84,11 +84,11 @@ class WriteKeyValueRolesRepo(
     /**
      * Revokes [role] from [subject] directly.
      *
-     * Refuses (and logs) if exclusion is not allowed by [protectedRolesRepo]. On success emits to
+     * Refuses (and logs) if exclusion is not allowed by `protectedRolesRepo`. On success emits to
      * [roleExcluded].
      *
-     * @return true if the removal was performed, false if it was denied or the store operation
-     * failed.
+     * @return `true` if the storage call completed, even when the grant was absent.
+     * Returns `false` on denial or storage failure.
      */
     override suspend fun excludeDirect(subject: BaseRoleSubject, role: BaseRole): Boolean {
         if (!protectedRolesRepo.allowExclude(subject)) {
@@ -115,8 +115,9 @@ class WriteKeyValueRolesRepo(
     /**
      * Registers [newRole] as a known role.
      *
-     * Registration is represented by granting the empty marker role to the role acting as its own
-     * subject. Does nothing if the role is already registered. On success emits to [roleCreated].
+     * Grants [BaseRole.EMPTY] to the role subject via [includeDirect]. The marker is visible
+     * in direct and inherited queries. Success emits [roleIncluded] for the marker followed by
+     * [roleCreated] for [newRole]. A role can receive grants before registration.
      *
      * @return true if the role was newly registered, false if it already existed or the operation
      * failed.
@@ -145,11 +146,11 @@ class WriteKeyValueRolesRepo(
     /**
      * Removes [role] entirely.
      *
-     * Clears the entry for the role acting as its own subject and revokes the role from every
-     * subject that currently holds it (found by paging through the store). On success emits to
-     * [roleRemoved].
+     * Clears the role subject's own grants and removes [role] from the holders found in the store.
+     * These writes bypass `protectedRolesRepo` and can partially succeed. On success the adapter
+     * emits [roleRemoved] without separate [roleExcluded] events.
      *
-     * @return true if the removal completed, false if the operation failed.
+     * @return `true` if the storage calls completed, even for an unknown role, or `false` on failure.
      */
     override suspend fun removeRole(role: BaseRole): Boolean {
         return runCatching {

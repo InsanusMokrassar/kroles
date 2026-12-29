@@ -1,12 +1,12 @@
 # kroles.repos.ktor
 
-Shared HTTP protocol definitions for the kroles Ktor adapters: endpoint names, query-parameter names, serializable mutation bodies, and a subject-list serializer. The module exposes `RolesKtorConstants` from the package `dev.inmo.kroles.repos.repos.ktor` and depends on [kroles.repos](../README.md).
+The Ktor adapters share endpoint names, query parameters, serializable mutation bodies and a subject-list serializer through `RolesKtorConstants`. The object lives in `dev.inmo.kroles.repos.repos.ktor` and depends on [kroles.repos](../README.md).
 
 Most applications should use the [client](client/README.md) or [server](server/README.md) module, which each expose this dependency transitively. Depend on this module directly when implementing another transport adapter or sharing the protocol types without either adapter.
 
 ## Installation
 
-The version below is the version declared in this repository's `gradle.properties`.
+The module targets JVM, JavaScript (browser and Node.js) and Android. For JVM-only projects, use the same coordinate in the regular `dependencies` block.
 
 ```kotlin
 repositories {
@@ -15,14 +15,14 @@ repositories {
 
 kotlin {
     sourceSets {
-        commonMain.dependencies {
-            implementation("dev.inmo:kroles.repos.ktor:0.0.4")
+        commonMain {
+            dependencies {
+                implementation("dev.inmo:kroles.repos.ktor:0.0.7")
+            }
         }
     }
 }
 ```
-
-Targets: JVM, JavaScript (browser and Node.js), and Android. For a JVM-only project, use the same coordinate in its `dependencies` block.
 
 ## Paths and query parameters
 
@@ -30,11 +30,11 @@ Targets: JVM, JavaScript (browser and Node.js), and Android. For a JVM-only proj
 
 | Constant | Value | Use |
 | --- | --- | --- |
-| `RoleQueryParameterName` | `role` | Role identifier; repeated for `containsAny` |
+| `RoleQueryParameterName` | `role` | Full `BaseRole.plain` value. Repeat for `containsAny`. |
 | `SubjectIdentifierQueryParameterName` | `subject_identifier` | A `BaseRoleSubject.Direct` identifier |
-| `SubjectRoleQueryParameterName` | `subject_role` | A `BaseRoleSubject.OtherRole` role identifier |
+| `SubjectRoleQueryParameterName` | `subject_role` | Full role string for a `BaseRoleSubject.OtherRole` |
 
-For subject-based reads, supply one of the two subject parameters. The server prefers `subject_role` when both are supplied and returns HTTP 400 when neither is present.
+For subject-based reads, supply one of the two subject parameters. The server prefers `subject_role` when both are supplied and returns HTTP 400 when neither is present. `containsAny` also requires at least one `role` parameter. For example, `GET /roles/containsAny?subject_identifier=alice&role=reader&role=editor` checks Alice's membership in either role using the backing repository's membership rules.
 
 | Constant | Path part | Method / result |
 | --- | --- | --- |
@@ -58,17 +58,17 @@ For subject-based reads, supply one of the two subject parameters. The server pr
 | `RoleCreatedFlowPathPart` | `roleCreatedFlow` | WebSocket: `BaseRole` events |
 | `RoleRemovedFlowPathPart` | `roleRemovedFlow` | WebSocket: `BaseRole` events |
 
-All mutation endpoints return the repository's Boolean result. Paginated endpoints use the MicroUtils pagination helpers and its `reversed` query parameter.
+All mutation endpoints return the repository's Boolean result. Both page endpoints accept `ppage` (zero-based page), `psize` (page size) and `reversed`. For example, `GET /roles/getRolesPage?ppage=0&psize=20&reversed=true` requests the first 20 roles in reverse order. Missing or non-numeric page and size values fall back to page zero and the MicroUtils default page size. Only `reversed=true` enables reverse ordering.
 
 ## Request types
 
-The wrapper types are nested in `RolesKtorConstants` and annotated with `@Serializable`:
+The serializable wrappers in `RolesKtorConstants` describe direct grant changes.
 
 - `IncludeExcludeWrapper(subject, role)` carries one subject and one role.
 - `IncludesExcludesWrapper(subject, roles)` carries one subject and several roles.
-- `ModifyWrapper(subject, toExclude, toInclude)` carries the roles to remove and add.
+- `ModifyWrapper(subject, toExclude, toInclude)` carries the roles to remove and add. The default repository implementation skips additions if any exclusion returns `false`. A single POST does not guarantee atomicity.
 
-For example, a custom adapter can reuse the same path and body type:
+For example, a custom adapter can reuse the path and body type for a single grant.
 
 ```kotlin
 import dev.inmo.kroles.repos.BaseRoleSubject
@@ -82,11 +82,17 @@ val body = RolesKtorConstants.IncludeExcludeWrapper(
 )
 ```
 
-`RolesKtorConstants.RoleSubjectsSerializer` is a `ListSerializer(BaseRoleSubject.serializer())` for subject collections.
+With the JSON configuration from the [client](client/README.md) and [server](server/README.md) guides, the request body for `POST /roles/includeDirect` is
+
+```json
+{"subject":["CommonSubject","user-42"],"role":"editor"}
+```
+
+Use `["RoleSubject","editor"]` to make a role the subject of a grant. `createRole` and `removeRole` take just the serialized `BaseRole`, for example `"editor"`. `RolesKtorConstants.RoleSubjectsSerializer` handles lists of subjects.
 
 ## Protocol considerations
 
-This module provides types and names; the adapters use the application's configured Ktor serialization and WebSocket support. Use compatible serializers on both sides, including support for `BaseRoleSubject`'s polymorphic value-class implementations. The wrapper declarations alone do not establish a universal JSON configuration or WebSocket framing format; consult the [client](client/README.md) and [server](server/README.md) setup instructions.
+Configure matching serializers for HTTP bodies and WebSocket frames on both sides. The JSON example uses array polymorphism to distinguish the two `BaseRoleSubject` variants.
 
 The current `getAll` implementations disagree on the response type: the server sends `Map<BaseRoleSubject, List<BaseRole>>`, while the client expects `List<Pair<BaseRoleSubject, List<BaseRole>>>`. A shared serializer configuration alone does not resolve this difference; agree on a wire representation when implementing an adapter.
 

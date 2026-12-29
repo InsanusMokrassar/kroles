@@ -1,7 +1,8 @@
 package dev.inmo.kroles.repos
 
 /**
- * In-memory implementation of a roles repository. Currently a placeholder awaiting implementation.
+ * Empty placeholder. Use [dev.inmo.kroles.repos.kv.roles.KeyValueRolesRepo] with its
+ * default constructor to store grants in memory.
  */
 class InMemoryRolesRepo {
 }

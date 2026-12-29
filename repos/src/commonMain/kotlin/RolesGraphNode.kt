@@ -76,8 +76,8 @@ sealed interface RoleSubjectGraphNode {
             }
         }
         /**
-         * Mutable builder variant of a [DirectNode]. A direct subject is always a leaf as a subject, so it exposes
-         * no real parents.
+         * A direct subject can have child roles but cannot be granted to another subject.
+         * Its parent set is always empty.
          */
         data class MutableDirectNode(
             override val identifier: BaseRolSubjectDirectIdentifier,
@@ -169,8 +169,8 @@ sealed interface RoleSubjectGraphNode {
     }
 }
 /**
- * Returns all descendant nodes reachable from this node, skipping any node present in [exclude] to guard
- * against revisiting already seen nodes (and cycles).
+ * Returns descendants without expanding nodes in [exclude]. Direct children are always included
+ * in the result, even if excluded from further traversal.
  */
 fun RoleSubjectGraphNode.Immutable.allChildren(exclude: Set<RoleSubjectGraphNode.Immutable>): Set<RoleSubjectGraphNode.Immutable> {
     return childNodes.fold(childNodes) { acc, roleSubjectGraphNode ->
@@ -226,7 +226,9 @@ private fun getTempNodes(
 }
 
 /**
- * Generic directed-graph node holding a [value] together with its direct [parents] and [children].
+ * Directed graph node holding a [value] together with its direct [parents] and [children].
+ * [allChildren] and [allParents] require an acyclic graph because they traverse recursively
+ * without tracking visited nodes.
  */
 sealed interface GraphNode<T> {
     /**
@@ -267,8 +269,10 @@ sealed interface GraphNode<T> {
 
     companion object {
         /**
-         * Builds a graph from [dataMap], where each key maps to the values that become its children, and returns
-         * a map from every value to its corresponding node.
+         * Links each key in [dataMap] to its children and records the reverse parent links.
+         * Repeated edges are collapsed. Cycles are accepted during construction.
+         *
+         * @return One node per distinct value, including values appearing only as children.
          */
         fun <T> buildGraph(dataMap: Map<T, Iterable<T>>): Map<T, GraphNode<T>> {
             val nodesMap = mutableMapOf<T, MutableGraphNode<T>>()

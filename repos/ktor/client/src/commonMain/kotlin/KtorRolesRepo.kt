@@ -7,14 +7,16 @@ import dev.inmo.kroles.repos.repos.ktor.RolesKtorConstants
 import io.ktor.client.HttpClient
 
 /**
- * Full [RolesRepo] client backed by a remote roles server reached through a Ktor [HttpClient].
+ * Full [RolesRepo] client backed by a remote roles server reached through a Ktor `HttpClient`.
  *
- * Combines a [ReadKtorRolesRepo] and a [WriteKtorRolesRepo] via delegation, so reads use plain HTTP
- * requests and write-side change flows use websockets. All requests are addressed under [rootPath].
+ * Delegates HTTP queries to [ReadKtorRolesRepo] and mutations and events to [WriteKtorRolesRepo].
+ * MicroUtils switches the HTTP(S) scheme to WS(S) for events. The same client and route prefix
+ * serve both transports. See [ReadKtorRolesRepo.getAll] for a wire format limitation.
  *
- * @param client Ktor HTTP client used for every request.
- * @param rootPath Root path part the roles API is served under; defaults to
- * [RolesKtorConstants.DefaultRolesRootPathPart].
+ * @param client Caller-owned client with HTTP serialization and the WebSockets plugin installed.
+ * @param rootPath API base URL without a trailing slash, for example `https://example.com/roles`.
+ * The default [RolesKtorConstants.DefaultRolesRootPathPart] supplies only the relative path.
+ * @throws IllegalStateException if the client lacks the WebSockets plugin at construction.
  */
 class KtorRolesRepo(
     private val client: HttpClient,

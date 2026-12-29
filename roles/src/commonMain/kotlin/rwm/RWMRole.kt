@@ -14,11 +14,12 @@ import kotlin.jvm.JvmName
  * Role represented as `prefix.rights[.identifier]`.
  *
  * The [prefix] identifies the role category, and [rights] use `r` for read, `w` for write and `m` for manage
- * access. These flags are independent; manage access does not imply read or write access.
+ * access. These flags are independent. Manage access does not imply read or write access.
  * The optional [identifier] scopes the role to an entity and includes everything after the second dot.
  * For example, `groups.rw.10` represents read and write access to the group with identifier `10`.
  *
- * Wrapping a [BaseRole] does not validate or normalize its contents.
+ * Equality and serialization preserve the entire underlying [BaseRole]. Use [rights] to compare
+ * flag sets. Use [rwmRoleOrNull] or [rwmRoleOrThrow] to parse a string or an existing role.
  */
 @Serializable
 @JvmInline
@@ -47,7 +48,7 @@ value class RWMRole internal constructor(
     val rightsString: String
         get() = rights.string
     /**
-     * Role prefix: the identifier part before the first dot.
+     * Text before the first dot, or the entire role string if no dot is present.
      */
     val prefix: String
         get() = role.plain.takeWhile { it != '.' }
@@ -102,10 +103,13 @@ value class RWMRole internal constructor(
          * Serializes rights as their original string, preserving character order and unrecognized characters.
          */
         object Serializer : KSerializer<AccessRights> {
+            /** Describes the original rights text as a primitive string. */
             override val descriptor = PrimitiveSerialDescriptor("dev.inmo.kroles.roles.rwm.RWMRole.AccessRights", PrimitiveKind.STRING)
 
+            /** Preserves the exact text even for rights with equivalent flags. */
             override fun serialize(encoder: Encoder, value: AccessRights) = encoder.encodeString(value.string)
 
+            /** Restores the original text, including repeated and unknown characters. */
             override fun deserialize(decoder: Decoder): AccessRights = AccessRights(decoder.decodeString())
         }
 
@@ -126,6 +130,10 @@ value class RWMRole internal constructor(
             get() = string.contains(MANAGE_ACCESS)
         /**
          * Builds rights from independent flags, writing enabled characters once each in `rwm` order.
+         *
+         * @param read Include `r`.
+         * @param write Include `w`.
+         * @param manage Include `m`.
          */
         constructor(
             read: Boolean = false,
@@ -133,6 +141,7 @@ value class RWMRole internal constructor(
             manage: Boolean = false
         ) : this("${READ_ACCESS.takeIf { read } ?: ""}${WRITE_ACCESS.takeIf { write } ?: ""}${MANAGE_ACCESS.takeIf { manage } ?: ""}")
 
+        /** Compares the raw rights string lexicographically with the identifier text. */
         override fun compareTo(other: Identifier): Int = string.compareTo(other.string)
 
         /**
@@ -174,29 +183,35 @@ value class RWMRole internal constructor(
          * @param requested The access rights that must be present in this set.
          */
         infix operator fun contains(requested: AccessRights) = (requested.r == false || r) && (!requested.w || w) && (!requested.m || m)
+        /** Returns the original rights string, including ignored characters. */
         override fun toString(): String {
             return string
         }
 
+        /** Uses only the three recognized flags, consistent with [equals]. */
         override fun hashCode(): Int {
             return (if (r) 1 else 0) + (if (w) 2 else 0) + (if (m) 4 else 0)
         }
 
+        /** Compares the read, write and manage flags regardless of their spelling or order. */
         override fun equals(other: Any?): Boolean {
             return super.equals(other) || (other is AccessRights && other.r == r && other.w == w && other.m == m)
         }
     }
 
     /**
-     * Identifier used to scope access rights to a specific entity.
+     * Identifier used to scope access rights to a specific entity. Obtain it from
+     * [RWMRole.identifier] after parsing a role or building one with a string identifier.
      *
      * @property string Raw identifier value.
      */
     @Serializable
     @JvmInline
     value class Identifier internal constructor(val string: String) : Comparable<Identifier> {
+        /** Compares identifiers lexicographically, including any dots. */
         override fun compareTo(other: Identifier): Int = string.compareTo(other.string)
 
+        /** Returns the full identifier text. */
         override fun toString(): String {
             return string
         }
@@ -218,8 +233,11 @@ value class RWMRole internal constructor(
 
         /**
          * Checks [requiredPrefix] and [identifier] using [AccessChecker.RWM], then checks the role's rights
-         * with [accessChecker]. A null [identifier] accepts any role identifier; otherwise an exact match
-         * is required, including rejection of roles without an identifier. Unparseable roles return false.
+         * with the string overload of [accessChecker]. A null [identifier] accepts any role identifier.
+         * Otherwise an exact match is required. Unparseable roles return false.
+         *
+         * [AccessChecker.RWMRightsOnly] calls the typed overload instead. Preserve this distinction
+         * when migrating a custom [RightsChecker] that overrides both overloads.
          *
          * @return True when all conditions are satisfied.
          */
@@ -293,8 +311,9 @@ value class RWMRole internal constructor(
         ).check(roleToCheck)
 
         /**
-         * Wraps [role] as an [RWMRole], or returns null when [rightsStringNullable] is null.
-         * Does not validate the prefix, identifier or characters in the rights segment.
+         * Parses [role] with [rwmRoleOrNull] without validating the prefix or flag characters.
+         *
+         * @return The parsed role, or `null` if the first dot is absent or everything after it is blank.
          */
         operator fun invoke(
             role: String
@@ -303,6 +322,8 @@ value class RWMRole internal constructor(
 
         /**
          * Builds `prefix.rights[.identifier]` from the supplied values without validation or escaping.
+         * Empty [rights] and a null [identifier] produce a trailing dot. Parsing that string with
+         * [rwmRoleOrNull] returns `null` even though the typed role exposes empty rights.
          */
         operator fun invoke(
             prefix: String,
@@ -329,7 +350,8 @@ value class RWMRole internal constructor(
         )
 
         /**
-         * Builds an [RWMRole] from a [prefix], individual read/write/manage flags and an optional [identifier].
+         * Builds a role with an optional [identifier]. The Boolean arguments are [read], [manage],
+         * then [write]. Prefer named arguments because [AccessRights] puts write before manage.
          */
         operator fun invoke(
             prefix: String,
@@ -342,7 +364,8 @@ value class RWMRole internal constructor(
         )
 
         /**
-         * Builds an [RWMRole] from a [prefix], individual read/write/manage flags and a string [identifier].
+         * Builds a role with a string [identifier]. The Boolean arguments are [read], [manage],
+         * then [write]. Prefer named arguments because [AccessRights] puts write before manage.
          */
         @JvmName("invokeWithStringIdentifier")
         operator fun invoke(

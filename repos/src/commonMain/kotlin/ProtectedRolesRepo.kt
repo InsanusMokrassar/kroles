@@ -1,7 +1,8 @@
 package dev.inmo.kroles.repos
 
 /**
- * Read side of a protection policy: tells whether including or excluding roles is currently permitted for a subject.
+ * Controls direct grants and revocations for the subject receiving a role. The policy does not
+ * identify the caller or prevent changes to roles inherited by the subject.
  */
 interface ReadProtectedRolesRepo {
     /**
@@ -27,16 +28,18 @@ interface ReadProtectedRolesRepo {
 }
 
 /**
- * Write side of a protection policy: marks subjects as protected or unprotected.
+ * Manages per-subject policy entries. Consult [ReadProtectedRolesRepo] for the permissions
+ * resulting from a stored or absent entry.
  */
 interface WriteProtectedRolesRepo {
     /**
-     * Marks the given [subject] as protected. [allowInclude] controls whether including roles remains permitted
-     * while the subject is protected.
+     * Records a policy for [subject] with the given [allowInclude] flag.
+     * The key-value implementation permits revocation whenever an entry exists.
      */
     suspend fun protect(subject: BaseRoleSubject, allowInclude: Boolean = true)
     /**
-     * Removes protection from the given [subject].
+     * Removes the policy entry for [subject]. The key-value implementation denies both
+     * grants and revocations for subjects without an entry.
      */
     suspend fun unprotect(subject: BaseRoleSubject)
 }

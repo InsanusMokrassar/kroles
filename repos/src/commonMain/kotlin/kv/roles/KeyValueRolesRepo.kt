@@ -8,16 +8,15 @@ import dev.inmo.micro_utils.repos.KeyValuesRepo
 import dev.inmo.micro_utils.repos.MapKeyValuesRepo
 
 /**
- * Combined read/write [RolesRepo] implementation backed by a key-value store.
+ * Stores multiple direct grants per subject. The default `KeyValueRolesRepo()` uses an
+ * in-memory `MapKeyValuesRepo` and permits direct grants and revocations for every subject.
  *
- * Delegates reads to [ReadKeyValueRolesRepo] and writes to [WriteKeyValueRolesRepo], both sharing
- * the same underlying [keyValuesRepo]. Defaults to an in-memory store with no access-rights
- * protection, which makes it convenient for tests and simple setups.
+ * [ReadKeyValueRolesRepo.contains] and [ReadKeyValueRolesRepo.containsAny] check direct grants. Use
+ * `getAllRoles(subject)` for inherited grants. [WriteKeyValueRolesRepo] accepts assignments
+ * without prior registration. Calling [WriteKeyValueRolesRepo.createRole] adds a visible [BaseRole.EMPTY] grant.
  *
- * @param keyValuesRepo Underlying key-values store mapping each subject to the roles granted to it;
- * an in-memory map by default.
- * @param protectedRolesRepo Source of include/exclude access-rights checks for writes; unprotected
- * by default.
+ * @param keyValuesRepo Shared storage for both delegates. Writes directly to this store bypass events.
+ * @param protectedRolesRepo Policy for direct grants and revocations. [WriteKeyValueRolesRepo.removeRole] bypasses it.
  * @param logger Logger passed to the write delegate for reporting denials and failures.
  */
 class KeyValueRolesRepo(

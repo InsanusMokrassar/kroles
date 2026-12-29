@@ -5,9 +5,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
 /**
- * Suspended predicate that decides whether a role passes an access check.
+ * Suspending predicate for one role. Use `AccessChecker { it.plain == "editor" }` for an exact
+ * role name, [RWM] to match a resource scope, or [RWMRightsOnly] to test its flags.
  *
- * Checkers can be combined using logical OR ([plus]), AND ([times]) and negation ([not]).
+ * Logical OR ([plus]), AND ([times]) and negation ([not]) preserve the input overload.
+ * [isAccessAllowed] tests the combined predicate on each [BaseRole] independently.
  */
 fun interface AccessChecker {
     /**
@@ -27,9 +29,9 @@ fun interface AccessChecker {
      * Checker backed by callbacks for each supported role representation.
      *
      * @param byRole Callback used for [BaseRole] checks.
-     * @param byRWMRole Callback used for [RWMRole] checks; defaults to passing its underlying role to [byRole].
-     * @param byStringRole Callback used for string checks; defaults to wrapping the string in a [BaseRole]
-     * and passing it to [byRole].
+     * @param byRWMRole Callback used for [RWMRole] checks. Defaults to passing its underlying role to `byRole`.
+     * @param byStringRole Callback used for string checks. Defaults to wrapping the string in a [BaseRole]
+     * and passing it to `byRole`.
      */
     class Callback(
         private val byRole: suspend (role: BaseRole) -> Boolean,
@@ -50,13 +52,19 @@ fun interface AccessChecker {
     }
 
     /**
-     * Checks an RWM role's prefix, access rights and optional identifier.
+     * Matches an exact prefix and optionally filters by identifier and flags.
      *
-     * Base roles and strings that cannot be parsed as RWM roles fail the check.
+     * When [accessRights] is set, all flags **on the role** must occur in [accessRights].
+     * Configuring `rw` accepts `r`, `w` and `rw`. A parsed role with no recognized flags also passes
+     * the flag check. To require a flag, combine a prefix checker with a predicate, for example
+     * `AccessChecker.RWM(prefix = "documents") * AccessChecker.RWMRightsOnly(RightsChecker { it.r })`.
+     *
+     * Strings and base roles must pass [rwmRoleOrNull]. Typed roles are checked directly.
+     * Serialization stores only the three constructor properties.
      *
      * @property prefix Exact prefix to match. A null prefix does not match any RWM role.
-     * @property accessRights Rights used to build a [RightsChecker]; null skips the rights check.
-     * @property identifier Exact identifier to match; null accepts any identifier, including an absent one.
+     * @property accessRights Flags allowed on the role. A null value skips the flag check.
+     * @property identifier Exact identifier to match. A null value accepts scoped and unscoped roles.
      */
     @Serializable
     data class RWM(
@@ -64,23 +72,28 @@ fun interface AccessChecker {
         val accessRights: RWMRole.AccessRights? = null,
         val identifier: RWMRole.Identifier? = null,
     ) : AccessChecker {
+        /** Rebuilt from [accessRights] when this checker is constructed or deserialized. */
         @Transient
         private val rightsChecker = accessRights ?.let { RightsChecker(it) }
+        /** Returns false when [role] has no parseable RWM representation. */
         override suspend fun check(role: BaseRole): Boolean {
             return check(role.rwmRoleOrNull() ?: return false)
         }
 
+        /** Checks the prefix, configured flag set and optional identifier on the same [role]. */
         override suspend fun check(role: RWMRole): Boolean {
             return (prefix == role.prefix) && (rightsChecker ?.invoke(role.rights) ?: true) && (identifier == role.identifier || identifier == null)
         }
 
+        /** Parses the string [role] and checks it, returning false when parsing fails. */
         override suspend fun check(role: String): Boolean {
             return check(BaseRole(role).rwmRoleOrNull() ?: return false)
         }
 
         companion object {
             /**
-             * Creates a checker for [prefix] with a [RightsChecker] built from [read], [write] and [manage].
+             * Allows only the flags enabled by [read], [write] and [manage] on roles matching [prefix].
+             * Explicitly setting all three to false accepts only roles with no recognized flags.
              * A null [identifier] accepts any identifier, including an absent one.
              */
             operator fun invoke(
@@ -102,10 +115,10 @@ fun interface AccessChecker {
     }
 
     /**
-     * Adapts [rightsChecker] to check an RWM role's access rights, ignoring its prefix and identifier.
+     * Adapts `rightsChecker` to check an RWM role's access rights, ignoring its prefix and identifier.
      *
      * Passes [RWMRole.rights] to the [RWMRole.AccessRights] overload of [RightsChecker.invoke].
-     * Base roles and strings that cannot be parsed as RWM roles return false without invoking [rightsChecker].
+     * Base roles and strings that cannot be parsed as RWM roles return false without invoking `rightsChecker`.
      * An [RWMRole] input is checked directly, without reparsing its underlying role.
      *
      * @param rightsChecker Predicate that determines whether the role's rights are accepted.
@@ -169,8 +182,8 @@ fun interface AccessChecker {
     operator fun unaryMinus(): AccessChecker = not()
 
     /**
-     * Combines this checker with the negation of [other] using logical OR: `this || !other`.
-     * Checks [other] only when this checker fails.
+     * Checks `this || !other`, evaluating [other] only when this checker fails.
+     * Use `this * !other` to require this checker to pass and [other] to fail.
      */
     operator fun minus(other: AccessChecker): AccessChecker {
         return this + (-other)

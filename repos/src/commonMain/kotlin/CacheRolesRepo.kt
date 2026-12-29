@@ -17,17 +17,24 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 
 /**
- * Caching decorator over another [RolesRepo]. It keeps a precomputed in-memory snapshot of the whole subject/role
- * hierarchy (built via [buildRolesNodesGraph]) so that read operations are served without touching the underlying
- * repo, while writes are delegated to it and trigger a cache refresh.
+ * Serves reads from a snapshot of `originalRepo`'s direct grants and their transitive closure.
+ * Construction queues the first refresh asynchronously. Await [invalidate] before relying on
+ * initial reads, and keep `scope` active for the lifetime of this cache.
  *
- * The snapshot is rebuilt whenever the [originalRepo] emits a change event, and the refresh work is serialized
- * through an internal queue guarded by [locker].
+ * Writes delegate to `originalRepo`. A `true` result waits for a refresh before returning.
+ * A partial batch returning `false` has no such guarantee. Events from `originalRepo` also
+ * trigger refreshes and are forwarded after the snapshot is rebuilt. Concurrent requests
+ * can share a single refresh.
+ *
+ * The hierarchy must be acyclic. [GraphNode.allChildren] and [GraphNode.allParents] recurse
+ * without cycle detection. Refresh failures are logged and retried under the write lock.
+ * Persistent failures can block readers and callers waiting for a refresh.
  *
  * @param originalRepo the underlying repository this cache decorates and delegates writes to
  * @param scope coroutine scope used for the background cache-update job and event subscriptions
  * @param locker read/write lock protecting the cached state
- * @param onIdentifierRemovedFlow optional flow of direct identifiers whose roles should be excluded when emitted
+ * @param onIdentifierRemovedFlow Identifiers whose cached direct grants should be revoked through
+ * the backing repository, subject to its write policy.
  */
 class CacheRolesRepo(
     private val originalRepo: RolesRepo,
@@ -163,12 +170,14 @@ class CacheRolesRepo(
         }
     }
 
+    /** Returns a snapshot of the backing repository's direct grants, without inherited roles. */
     override suspend fun getAll(): Map<BaseRoleSubject, List<BaseRole>> {
         return locker.withReadAcquire {
             currentTreeLists.toMap()
         }
     }
 
+    /** Pages over all role nodes, including roles appearing only as grant values. */
     override suspend fun getAllRolesByPagination(pagination: Pagination, reversed: Boolean): PaginationResult<BaseRole> {
         return locker.withReadAcquire {
             rolesSubjects.keys
@@ -181,6 +190,7 @@ class CacheRolesRepo(
         }
     }
 
+    /** Pages over all graph nodes, including role subjects with no outgoing grants. */
     override suspend fun getAllSubjectsByPagination(
         pagination: Pagination,
         reversed: Boolean
@@ -190,10 +200,12 @@ class CacheRolesRepo(
         }
     }
 
+    /** Checks for [role] among [subject]'s direct and inherited grants in the snapshot. */
     override suspend fun contains(subject: BaseRoleSubject, role: BaseRole): Boolean {
         return getAllRoles(subject).contains(role)
     }
 
+    /** Checks for any of [roles] among [subject]'s direct and inherited grants in the snapshot. */
     override suspend fun containsAny(subject: BaseRoleSubject, roles: List<BaseRole>): Boolean {
         return getAllRoles(subject).any { it in roles }
     }
@@ -282,6 +294,10 @@ class CacheRolesRepo(
         return removed
     }
 
+    /**
+     * Returns direct and indirect holders of a role, including intermediate role subjects.
+     * A direct [subject] has no parents in the graph and returns an empty set.
+     */
     override suspend fun getAllSubjectsByPagination(subject: BaseRoleSubject): Set<BaseRoleSubject> {
         return locker.withReadAcquire {
             when (subject) {
@@ -291,6 +307,11 @@ class CacheRolesRepo(
         }
     }
 
+    /**
+     * Requests a full reload from [ReadRolesRepo.getAll] and suspends until the refresh completes.
+     * Use after changes that bypass the backing repository's event flows. This requires an active
+     * cache worker and can stay suspended if its scope has been cancelled.
+     */
     override suspend fun invalidate() {
         requestUpdateCache().join()
     }

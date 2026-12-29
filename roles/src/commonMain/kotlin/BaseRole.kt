@@ -8,18 +8,24 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 
 /**
- * Represents a role as its raw string value.
+ * A role identified by its exact string. Equality and hashing include the entire value,
+ * so `documents.rw` and `documents.wr` are distinct roles even though they grant the same flags.
  *
- * BaseRole is a lightweight value type used as the common representation*/
+ * @property plain Role text as supplied, without parsing or normalization.
+ */
 @Serializable(with = BaseRole.Serializer::class)
 data class BaseRole(
     val plain: String
 ) {
+    /** Encodes a role as a single string, preserving [plain] including the empty string. */
     object Serializer : KSerializer<BaseRole> {
+        /** Describes the primitive string representation used on the wire. */
         override val descriptor = PrimitiveSerialDescriptor("dev.inmo.kroles.roles.BaseRole", PrimitiveKind.STRING)
 
+        /** Writes the exact role text without an enclosing object. */
         override fun serialize(encoder: Encoder, value: BaseRole) = encoder.encodeString(value.plain)
 
+        /** Restores the role from a string without interpreting its format. */
         override fun deserialize(decoder: Decoder): BaseRole = BaseRole(decoder.decodeString())
     }
 

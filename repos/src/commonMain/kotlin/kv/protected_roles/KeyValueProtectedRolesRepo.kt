@@ -10,8 +10,10 @@ import dev.inmo.micro_utils.repos.ReadKeyValueRepo
 /**
  * Combined read/write [ProtectedRolesRepo] implementation backed by a key-value store.
  *
- * Delegates reads to [ReadKeyValueProtectedRolesRepo] and writes to
- * [WriteKeyValueProtectedRolesRepo], both sharing the same underlying [protectedKeyValueRepo].
+ * [ReadKeyValueProtectedRolesRepo] and [WriteKeyValueProtectedRolesRepo] share the same store.
+ * A missing entry denies both operations. [WriteKeyValueProtectedRolesRepo.protect] permits
+ * revocation and controls inclusion with the stored flag. [WriteKeyValueProtectedRolesRepo.unprotect]
+ * removes the entry, denying both operations again.
  *
  * @param protectedKeyValueRepo Underlying store mapping each protected subject to its inclusion flag.
  */

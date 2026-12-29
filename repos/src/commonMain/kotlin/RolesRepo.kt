@@ -8,8 +8,9 @@ import kotlinx.coroutines.flow.Flow
 
 
 /**
- * Read-only side of a roles repository: queries which roles a subject has and which subjects hold a role,
- * both directly and transitively through the role hierarchy.
+ * Queries direct grants and follows role inheritance in either direction.
+ * Use [getDirectRoles] for immediate grants and `getAllRoles(subject)` for effective roles.
+ * The membership shortcuts [contains] and [containsAny] depend on the implementation.
  */
 interface ReadRolesRepo {
     /**
@@ -25,8 +26,9 @@ interface ReadRolesRepo {
      */
     suspend fun getAll(): Map<BaseRoleSubject, List<BaseRole>>
     /**
-     * Returns all roles the given [subject] effectively has, traversing the hierarchy transitively so that
-     * inherited roles are included.
+     * Returns the distinct direct and inherited roles of [subject]. The default traversal expands
+     * each granted role as a [BaseRoleSubject.OtherRole] and tracks visited roles to handle cycles.
+     * The subject role itself is included only if reachable through grants.
      */
     suspend fun getAllRoles(subject: BaseRoleSubject): List<BaseRole> = when (subject) {
         is BaseRoleSubject.OtherRole -> {
@@ -58,8 +60,11 @@ interface ReadRolesRepo {
         }
     }
     /**
-     * Returns every subject reachable from the given [subject] by traversing the hierarchy transitively,
-     * collapsing role subjects down to the concrete subjects that ultimately hold them.
+     * Follows grants backwards from a role to its direct and indirect holders.
+     * Use [getDirects] to keep only concrete identifiers.
+     *
+     * @return A set including intermediate role subjects. For a direct [subject], the default
+     * implementation returns that subject alone and [CacheRolesRepo] returns an empty set.
      */
     suspend fun getAllSubjectsByPagination(subject: BaseRoleSubject): Set<BaseRoleSubject> {
         val visitedSubjects = mutableSetOf<BaseRoleSubject>()
@@ -80,11 +85,13 @@ interface ReadRolesRepo {
         return visitedSubjects.toSet()
     }
     /**
-     * Returns a page of all known roles according to the given [pagination], optionally [reversed].
+     * Returns a page of known roles, optionally [reversed]. The key-value adapter lists roles
+     * used as subject keys. [CacheRolesRepo] also lists roles appearing only as grant values.
      */
     suspend fun getAllRolesByPagination(pagination: Pagination, reversed: Boolean = false): PaginationResult<BaseRole>
     /**
-     * Returns all known roles by iterating over every page of [getAllRolesByPagination].
+     * Iterates over every page of [getAllRolesByPagination] to list roles across the repository.
+     * Use the overload taking a subject for that subject's effective roles.
      */
     suspend fun getAllRoles() = getAllByWithNextPaging {
         getAllRolesByPagination(it)
@@ -94,18 +101,22 @@ interface ReadRolesRepo {
      */
     suspend fun getAllSubjectsByPagination(pagination: Pagination, reversed: Boolean = false): PaginationResult<BaseRoleSubject>
     /**
-     * Returns whether the given [subject] effectively has the given [role] (taking the hierarchy into account).
+     * Tests [subject] for [role]. The key-value adapter checks direct grants only.
+     * [CacheRolesRepo] includes inherited grants. Use `role in getAllRoles(subject)`
+     * for an exact check including inheritance across implementations.
      */
     suspend fun contains(subject: BaseRoleSubject, role: BaseRole): Boolean
     /**
-     * Returns whether the given [subject] effectively has any of the given [roles] (taking the hierarchy into account).
+     * Tests [subject] for any of [roles] using the same membership rules as [contains].
+     * Use `getAllRoles(subject).any { it in roles }` to include inherited grants consistently.
      */
     suspend fun containsAny(subject: BaseRoleSubject, roles: List<BaseRole>): Boolean
 }
 
 
 /**
- * Write side of a roles repository: mutates the grants and exposes change events as flows.
+ * Changes direct grants and publishes operation events. A successful operation can leave the
+ * stored grants unchanged. Implementations define how duplicate grants and missing roles are handled.
  */
 interface WriteRolesRepo {
     /**
@@ -113,7 +124,8 @@ interface WriteRolesRepo {
      */
     val roleIncluded: Flow<Pair<BaseRoleSubject, BaseRole>>
     /**
-     * Emits a subject/role pair whenever a role is directly revoked from a subject.
+     * Emits the subject and role reported by a direct revocation. The key-value adapter can
+     * report a successful revocation even when the grant was absent.
      */
     val roleExcluded: Flow<Pair<BaseRoleSubject, BaseRole>>
     /**
@@ -126,24 +138,36 @@ interface WriteRolesRepo {
     val roleRemoved: Flow<BaseRole>
 
     /**
-     * Directly grants the given [role] to the given [subject]. Returns whether the state changed.
+     * Grants [role] directly to [subject].
+     *
+     * @return Whether the repository accepted the grant. The key-value adapter rejects duplicates.
      */
     suspend fun includeDirect(subject: BaseRoleSubject, role: BaseRole): Boolean
     /**
-     * Directly revokes the given [role] from the given [subject]. Returns whether the state changed.
+     * Revokes the direct grant of [role] to [subject]. Inherited grants can still provide the role.
+     *
+     * @return Whether the repository reports success, even if the grant was already absent.
      */
     suspend fun excludeDirect(subject: BaseRoleSubject, role: BaseRole): Boolean
     /**
-     * Creates the given [newRole]. Returns whether it was created.
+     * Registers [newRole]. The key-value adapter registers a role by granting [BaseRole.EMPTY]
+     * to its role subject. This marker can appear in queries.
+     *
+     * @return Whether registration succeeded.
      */
     suspend fun createRole(newRole: BaseRole): Boolean
     /**
-     * Removes the given [role]. Returns whether it was removed.
+     * Requests removal of [role]. Implementations may remove its grants without emitting
+     * a separate [roleExcluded] event for each holder.
+     *
+     * @return Whether the repository reports success.
      */
     suspend fun removeRole(role: BaseRole): Boolean
 
     /**
-     * Directly grants all the given [roles] to the given [subject]. Returns whether every grant changed the state.
+     * Grants [roles] to [subject]. The default implementation continues after a `false` result.
+     *
+     * @return `true` if every grant succeeds or [roles] is empty. Earlier grants are retained on failure.
      */
     suspend fun includeDirect(subject: BaseRoleSubject, roles: List<BaseRole>): Boolean {
         return roles.map {
@@ -151,7 +175,9 @@ interface WriteRolesRepo {
         }.all { it }
     }
     /**
-     * Directly revokes all the given [roles] from the given [subject]. Returns whether every revocation changed the state.
+     * Revokes [roles] from [subject]. The default implementation continues after a `false` result.
+     *
+     * @return `true` if every revocation succeeds or [roles] is empty. Earlier revocations are retained on failure.
      */
     suspend fun excludeDirect(subject: BaseRoleSubject, roles: List<BaseRole>): Boolean {
         return roles.map {
@@ -159,8 +185,10 @@ interface WriteRolesRepo {
         }.all { it }
     }
     /**
-     * Applies both revocations ([toExclude]) and grants ([toInclude]) for the given [subject] in a single call,
-     * excluding first and then including. Returns whether both operations succeeded.
+     * Changes direct grants for [subject]. The default implementation processes [toExclude] first
+     * and skips [toInclude] if exclusion returns `false`. It does not roll back partial changes.
+     *
+     * @return `true` if both operations succeed.
      */
     suspend fun modifyDirect(subject: BaseRoleSubject, toExclude: List<BaseRole>, toInclude: List<BaseRole>): Boolean {
         return excludeDirect(subject, toExclude) && includeDirect(subject, toInclude)

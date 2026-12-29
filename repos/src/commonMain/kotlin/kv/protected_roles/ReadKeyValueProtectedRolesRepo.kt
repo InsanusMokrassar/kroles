@@ -7,8 +7,8 @@ import dev.inmo.micro_utils.repos.ReadKeyValueRepo
 /**
  * Read-only [ReadProtectedRolesRepo] implementation backed by a key-value store.
  *
- * Access rights are stored as a flag per [BaseRoleSubject]: the presence of a subject key marks it
- * as protected, and the stored boolean value tells whether inclusion is additionally permitted.
+ * A missing subject key denies both operations. A stored `false` permits only revocation.
+ * A stored `true` permits both inclusion and revocation.
  *
  * @param protectedKeyValueRepo Underlying store mapping each protected subject to its inclusion flag.
  */

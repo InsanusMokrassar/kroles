@@ -19,12 +19,11 @@ import io.ktor.http.*
 /**
  * [ReadRolesRepo] implementation that reads roles data from a remote roles server over HTTP.
  *
- * Each method issues a GET request built from [rootPath] and the matching path part and query
- * parameters from [RolesKtorConstants], then deserializes the response body.
+ * Direct reads issue GET requests under `rootPath`. Inherited traversal and pagination helpers
+ * may issue multiple requests. HTTP and deserialization exceptions propagate to the caller.
  *
- * @param client Ktor HTTP client used for every request.
- * @param rootPath Root path part the roles API is served under; defaults to
- * [RolesKtorConstants.DefaultRolesRootPathPart].
+ * @param client Caller-owned client configured to deserialize the server's responses.
+ * @param rootPath API base URL without a trailing slash. The default is the relative path `roles`.
  */
 class ReadKtorRolesRepo(
     private val client: HttpClient,
@@ -55,6 +54,11 @@ class ReadKtorRolesRepo(
         )
     ).body()
 
+    /**
+     * Decodes a list of subject and role-list pairs and converts it to a map. The bundled Ktor
+     * server encodes a map directly, so its JSON response can fail to decode here. Use
+     * [getAllSubjectsByPagination] and [getDirectRoles] to query individual subjects instead.
+     */
     override suspend fun getAll(): Map<BaseRoleSubject, List<BaseRole>> = client.get(
         buildStandardUrl(
             rootPath,
@@ -110,6 +114,11 @@ class ReadKtorRolesRepo(
         )
     ).body()
 
+    /**
+     * Sends one `role` query parameter per candidate. The bundled server returns HTTP 400 for
+     * empty [roles]. Values are appended without URL encoding. For names containing `&` or `#`,
+     * call [contains] separately for each role.
+     */
     override suspend fun containsAny(
         subject: BaseRoleSubject,
         roles: List<BaseRole>

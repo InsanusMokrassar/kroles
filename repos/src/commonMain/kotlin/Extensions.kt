@@ -7,7 +7,8 @@ import dev.inmo.micro_utils.common.diff
 
 
 /**
- * Returns the direct-subject identifiers that transitively hold the given [role].
+ * Returns the identifiers of direct subjects holding [role] directly or through inherited grants.
+ * Intermediate role subjects are filtered out.
  */
 suspend fun ReadRolesRepo.getDirects(
     role: BaseRole
@@ -21,14 +22,16 @@ suspend fun ReadRolesRepo.getAllRoles(role: BaseRole): List<BaseRole> = getAllRo
  */
 suspend fun ReadRolesRepo.getAllRoles(identifier: BaseRolSubjectDirectIdentifier): List<BaseRole> = getAllRoles(BaseRoleSubject.Direct(identifier))
 /**
- * Checks whether the direct subject with the given [identifier] effectively has the given [role].
+ * Checks [role] against all direct and inherited roles of [identifier], even when the
+ * repository's subject-based [ReadRolesRepo.contains] checks direct grants only.
  */
 suspend fun ReadRolesRepo.contains(
     identifier: BaseRolSubjectDirectIdentifier,
     role: BaseRole
 ): Boolean = getAllRoles(BaseRoleSubject(identifier)).contains(role)
 /**
- * Checks whether the direct subject with the given [identifier] effectively has any of the given [roles].
+ * Delegates to [ReadRolesRepo.containsAny] for the direct subject with [identifier].
+ * The key-value adapter checks only direct grants. [CacheRolesRepo] includes inherited grants.
  */
 suspend fun ReadRolesRepo.containsAny(
     identifier: BaseRolSubjectDirectIdentifier,
@@ -37,9 +40,15 @@ suspend fun ReadRolesRepo.containsAny(
 
 
 /**
- * Applies rights-level changes to the given [subject]'s direct RWM roles: for each existing role the rights in
- * [toExclude] are removed and the rights in [toInclude] are added (grouped by prefix and identifier), and the
- * resulting difference is committed through [modifyDirect]. Returns whether the update succeeded.
+ * Adjusts [subject]'s existing direct RWM grants by prefix and identifier. For each matching
+ * grant, removes the flags in [toExclude] before adding those in [toInclude]. A null identifier
+ * matches only an unscoped grant. Removing every flag can leave a role with empty rights.
+ *
+ * New prefix and identifier combinations are ignored. To grant a new role, pass [RWMRole.role]
+ * to [WriteRolesRepo.includeDirect]. Reading the current grants and writing the difference
+ * are separate operations.
+ *
+ * @return The result of [WriteRolesRepo.modifyDirect], which may be true for an empty difference.
  */
 suspend fun RolesRepo.modifyDirect(subject: BaseRoleSubject, toExclude: List<RWMRole>, toInclude: List<RWMRole>): Boolean {
     val toExcludeByPrefix = toExclude.groupBy { it.prefix }
@@ -80,7 +89,8 @@ suspend fun RolesRepo.modifyDirect(subject: BaseRoleSubject, toExclude: List<RWM
 
 
 /**
- * Removes the rights of the given [rwmRoles] from the given [subject]'s direct roles. Returns whether it succeeded.
+ * Removes flags from [subject]'s existing direct grants matching [rwmRoles] by prefix and identifier.
+ * Returns the result of [modifyDirect]. A grant with no remaining flags can still be stored.
  */
 suspend fun RolesRepo.excludeDirect(subject: BaseRoleSubject, rwmRoles: List<RWMRole>): Boolean {
     return modifyDirect(subject, toExclude = rwmRoles, toInclude = emptyList())
@@ -88,7 +98,8 @@ suspend fun RolesRepo.excludeDirect(subject: BaseRoleSubject, rwmRoles: List<RWM
 
 
 /**
- * Removes the rights of the given [rwmRole] from the given [subject]'s direct roles. Returns whether it succeeded.
+ * Subtracts [rwmRole]'s flags from matching direct grants of [subject] and returns the update result.
+ * To revoke the whole grant, pass its exact [BaseRole] to [WriteRolesRepo.excludeDirect].
  */
 suspend fun RolesRepo.excludeDirect(subject: BaseRoleSubject, rwmRole: RWMRole): Boolean {
     return excludeDirect(subject, listOf(rwmRole))
@@ -96,7 +107,8 @@ suspend fun RolesRepo.excludeDirect(subject: BaseRoleSubject, rwmRole: RWMRole):
 
 
 /**
- * Adds the rights of the given [rwmRoles] to the given [subject]'s direct roles. Returns whether it succeeded.
+ * Adds flags to [subject]'s existing direct grants matching [rwmRoles] by prefix and identifier.
+ * Returns the result of [modifyDirect], even if no grants match.
  */
 suspend fun RolesRepo.includeDirect(subject: BaseRoleSubject, rwmRoles: List<RWMRole>): Boolean {
     return modifyDirect(subject, toExclude = emptyList(), toInclude = rwmRoles)
@@ -104,7 +116,8 @@ suspend fun RolesRepo.includeDirect(subject: BaseRoleSubject, rwmRoles: List<RWM
 
 
 /**
- * Adds the rights of the given [rwmRole] to the given [subject]'s direct roles. Returns whether it succeeded.
+ * Adds [rwmRole]'s flags to matching direct grants of [subject] and returns the update result.
+ * For an initial grant, pass [RWMRole.role] to [WriteRolesRepo.includeDirect].
  */
 suspend fun RolesRepo.includeDirect(subject: BaseRoleSubject, rwmRole: RWMRole): Boolean {
     return includeDirect(subject, listOf(rwmRole))

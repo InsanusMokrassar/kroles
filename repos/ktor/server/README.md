@@ -6,7 +6,7 @@ See the [project overview](../../../README.md), [repository API](../../README.md
 
 ## Installation
 
-Add the module to a Kotlin/JVM application. `0.0.4` is the version configured in this repository; the server module targets JVM with Java 17.
+Add the module to a Kotlin/JVM application using JDK 17.
 
 ```kotlin
 repositories {
@@ -18,9 +18,9 @@ kotlin {
 }
 
 dependencies {
-    implementation("dev.inmo:kroles.repos.ktor.server:0.0.4")
+    implementation("dev.inmo:kroles.repos.ktor.server:0.0.7")
 
-    val ktorVersion = "3.6.0"
+    val ktorVersion = "3.6.2"
     implementation("io.ktor:ktor-server-netty:$ktorVersion")
     implementation("io.ktor:ktor-server-content-negotiation:$ktorVersion")
     implementation("io.ktor:ktor-server-websockets:$ktorVersion")
@@ -28,11 +28,11 @@ dependencies {
 }
 ```
 
-Ktor `3.6.0` matches the module's MicroUtils `0.32.0` dependency. Keep Ktor artifacts aligned when integrating into an existing application. The module exposes `kroles.repos.ktor` and MicroUtils server helpers transitively, but does not select or start a server engine for you.
+MicroUtils `0.34.0` brings in Ktor `3.6.2`. Keep Ktor artifacts aligned when integrating into an existing application. The module exposes `kroles.repos.ktor` and MicroUtils server helpers transitively. The application selects and starts a server engine.
 
 ## Start a server
 
-The route functions live in `dev.inmo.kroles.repos.ktor.repos.ktor.server`, including the repeated `repos.ktor` segments.
+The route functions live in `dev.inmo.kroles.repos.ktor.repos.ktor.server`, including the repeated `repos.ktor` segments. This local example exposes all operations without authentication. Apply [caller authorization](#caller-authorization-and-permission-helpers) before exposing these routes to other users.
 
 ```kotlin
 import dev.inmo.kroles.repos.RolesRepo
@@ -68,7 +68,11 @@ fun Application.rolesModule(repo: RolesRepo) {
 
 fun main() {
     val repo = KeyValueRolesRepo()
-    embeddedServer(Netty, host = "127.0.0.1", port = 8080) {
+    embeddedServer(
+        factory = Netty,
+        host = "127.0.0.1",
+        port = 8080,
+    ) {
         rolesModule(repo)
     }.start(wait = true)
 }
@@ -76,7 +80,7 @@ fun main() {
 
 `KeyValueRolesRepo()` provides in-memory storage and permits direct grant/revoke operations by default. Inject your application's `RolesRepo` instead to choose persistence and repository policies. Repository methods suspend; each HTTP handler calls the corresponding method and returns its result.
 
-Use the same JSON configuration on the client. `BaseRoleSubject` is a sealed interface with value-class implementations; array polymorphism preserves their subtype names, for example `["CommonSubject","user-42"]`. Default `Json` does not round-trip these subjects. Structured map keys allow the server's `getAll` map to be encoded, but do not resolve the client/server response mismatch described below. HTTP content negotiation and the WebSocket converter must both be configured.
+Use the same JSON configuration on the client. Array polymorphism preserves the `BaseRoleSubject` subtype, for example `["CommonSubject","user-42"]`. Structured map keys allow the server's `getAll` map to be encoded, but the client's expected response type still differs. Install `WebSockets` with its content converter **before** registering write routes. The MicroUtils helper can install the plugin itself, but that leaves the converter unconfigured.
 
 ## Route placement
 
@@ -92,7 +96,10 @@ import io.ktor.server.routing.route
 
 fun Route.customRolesRoutes(repo: RolesRepo) {
     route("api/access") {
-        configureRolesRepoRoutes(repo, rootPath = null)
+        configureRolesRepoRoutes(
+            repo = repo,
+            rootPath = null,
+        )
     }
 }
 ```
@@ -109,7 +116,10 @@ import dev.inmo.kroles.repos.ktor.repos.ktor.server.configureWriteRolesRepoRoute
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.route
 
-fun Route.splitRolesRoutes(readRepo: ReadRolesRepo, writeRepo: WriteRolesRepo) {
+fun Route.splitRolesRoutes(
+    readRepo: ReadRolesRepo,
+    writeRepo: WriteRolesRepo,
+) {
     route("roles/read") {
         configureReadRolesRepoRoutes(readRepo)
     }
@@ -129,12 +139,13 @@ Endpoint names, request wrappers, query parameters, and pagination are listed in
 
 The configurators install no authentication or caller permission checks. Apply your application's authentication and authorization policy around the roles routes, including their WebSockets. A subject in a query or request body identifies whose roles are being queried or changed; it does not establish the caller's identity. Repository protection policies also do not authenticate callers.
 
-The `ApplicationCall` helpers can check resource permissions in your own handlers. This example takes an application-provided function that resolves an already authenticated caller to its subject:
+Use `ApplicationCall.isAccessAllowedOrStatus` in your own handlers. This example resolves an authenticated caller to a subject and requires read access on at least one `documents` role. It sends HTTP 403 on denial.
 
 ```kotlin
 import dev.inmo.kroles.repos.BaseRoleSubject
 import dev.inmo.kroles.repos.ReadRolesRepo
 import dev.inmo.kroles.repos.ktor.repos.ktor.server.isAccessAllowedOrStatus
+import dev.inmo.kroles.roles.rwm.AccessChecker
 import dev.inmo.kroles.roles.rwm.RightsChecker
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
@@ -146,15 +157,17 @@ fun Route.documentRoute(
     repo: ReadRolesRepo,
     authenticatedSubject: suspend (ApplicationCall) -> BaseRoleSubject,
 ) {
+    val canRead = AccessChecker.RWM(prefix = "documents") *
+        AccessChecker.RWMRightsOnly(RightsChecker { it.r })
+
     get("documents") {
-        val subject = authenticatedSubject(call)
-        if (!call.isAccessAllowedOrStatus(
-                repo = repo,
-                prefix = "documents",
-                subject = subject,
-                rightsChecker = RightsChecker { it.r },
-                statusCode = HttpStatusCode.Forbidden,
-            )) {
+        val allowed = call.isAccessAllowedOrStatus(
+            repo = repo,
+            subject = authenticatedSubject(call),
+            accessChecker = canRead,
+            statusCode = HttpStatusCode.Forbidden,
+        )
+        if (!allowed) {
             return@get
         }
         call.respondText("Read access granted")
@@ -162,17 +175,19 @@ fun Route.documentRoute(
 }
 ```
 
-These helpers use the subject's effective roles through `getAllRoles(subject)` and return `true` when allowed. On rejection, they send a response and return `false`; return from your handler immediately to avoid sending another response. `isIdentifierAllowedOrStatus` also checks a supplied `RWMRole.Identifier` for resource-specific access.
+The helpers check direct and inherited roles from `getAllRoles(subject)`. On success they return `true` and leave the response to your handler. On denial they send the status and return `false`. Exit immediately to avoid a second response.
 
-The example uses an explicit `RightsChecker` predicate because the current string/flag-based checker constructors rely on the rights-containment behavior documented in the [roles module](../../../roles/README.md). The flag overload of `isAccessAllowedOrRespondNotAllowed` also forwards `write` and `manage` in swapped positions. Prefer an explicit predicate such as `RightsChecker { it.r && it.w }` when those flags matter.
+The checker above accepts a scoped role such as `documents.r.42`. To authorize a particular document, supply its `RWMRole.Identifier` to `AccessChecker.RWM` or `isIdentifierAllowedOrStatus`. Both require an exact identifier match. A role without an identifier fails that check.
 
-Default rejection statuses vary by overload:
+To require read and write on the same role, use `RightsChecker { it.r && it.w }`. The string and flag overloads check whether the role's flags are a **subset** of the supplied flags, as explained in the [roles guide](../../../roles/README.md#comparing-rights). The Boolean overload of `isAccessAllowedOrRespondNotAllowed` also forwards `write` and `manage` in swapped positions.
+
+### Default rejection statuses
 
 | Helper | Default rejection status |
 | --- | --- |
 | `isIdentifierAllowedOrStatus` | `204 No Content` |
 | `isIdentifierAllowedOrNoContent` | `204 No Content` |
-| `isAccessAllowedOrStatus` with `RightsChecker` | `204 No Content` |
+| `isAccessAllowedOrStatus` with `AccessChecker` or `RightsChecker` | `204 No Content` |
 | `isAccessAllowedOrStatus` with `requiredRights: String` | `405 Method Not Allowed` |
 | `isAccessAllowedOrRespondNotAllowed` | `405 Method Not Allowed` |
 
