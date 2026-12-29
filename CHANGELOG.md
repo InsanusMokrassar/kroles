@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.0.7
+
+* Dependencies:
+    * `MicroUtils`: `0.33.2` -> `0.34.0`
+
 ## 0.0.6
 
 * Dependencies:
